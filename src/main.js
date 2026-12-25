@@ -592,6 +592,14 @@ async function quitAndCleanup() {
   if (isQuitting) return;
   isQuitting = true;
 
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    try {
+      mainWindow.hide();
+    } catch {
+      // ignore
+    }
+  }
+
   if (queryFlushTimer) clearInterval(queryFlushTimer);
   if (statsPushTimer) clearInterval(statsPushTimer);
   if (trayRefreshTimer) clearInterval(trayRefreshTimer);
@@ -1085,11 +1093,22 @@ function registerIpcHandlers() {
   ipcMain.handle('update:check', async () => updater.checkForUpdates());
   ipcMain.handle('update:download', async () => updater.downloadUpdate());
   ipcMain.handle('update:cancel', () => updater.cancelDownload());
+  ipcMain.handle('update:openFolder', () => {
+    const p = updater && updater.state && updater.state.downloadedPath;
+    if (p && fs.existsSync(p)) {
+      shell.showItemInFolder(p);
+      return { ok: true };
+    }
+    return { ok: false, error: 'Chưa có tệp cài đặt đã tải về.' };
+  });
   ipcMain.handle('update:install', async () => {
-    // Launch installer only after preparing safe Windows DNS / Firewall restore on quit
-    const res = updater.launchInstaller();
-    if (res.ok) {
-      setTimeout(() => quitAndCleanup(), 350);
+    // Await real confirmation that Windows started the installer BEFORE releasing lock & quitting!
+    const res = await updater.launchInstaller({
+      openPath: (filePath) => shell.openPath(filePath),
+    });
+    if (res && res.ok) {
+      app.releaseSingleInstanceLock();
+      setTimeout(() => quitAndCleanup(), 250);
     }
     return res;
   });

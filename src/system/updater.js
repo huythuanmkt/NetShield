@@ -201,6 +201,59 @@ class AppUpdater extends EventEmitter {
     }
   }
 
+  async _fetchDownloadStream(url, useToken, signal) {
+    if (useToken) {
+      // Handle GitHub API -> signed blob redirect manually so Authorization is never leaked to S3/Azure
+      const firstRes = await fetch(url, {
+        headers: this._getAuthHeaders('application/octet-stream'),
+        redirect: 'manual',
+        signal,
+      });
+      if (firstRes.status >= 300 && firstRes.status < 400) {
+        const loc = firstRes.headers.get('location');
+        if (!loc) throw new Error(`Chuyển hướng tải tệp không hợp lệ (HTTP ${firstRes.status}).`);
+        return fetch(loc, {
+          headers: {
+            Accept: 'application/octet-stream',
+            'User-Agent': `NetShield-DNS/${this.currentVersion}`,
+          },
+          redirect: 'follow',
+          signal,
+        });
+      }
+      return firstRes;
+    }
+
+    return fetch(url, {
+      headers: this._getAuthHeaders('application/octet-stream'),
+      redirect: 'follow',
+      signal,
+    });
+  }
+
+  _verifyInstallerFile(filePath, expectedMinBytes = 0) {
+    if (!filePath || !fs.existsSync(filePath)) {
+      throw new Error('Không tìm thấy tệp cài đặt đã tải về. Vui lòng tải lại.');
+    }
+    const stat = fs.statSync(filePath);
+    if (!stat.isFile() || stat.size < Math.max(64, expectedMinBytes)) {
+      throw new Error('Tệp cài đặt tải về bị thiếu dung lượng hoặc chưa hoàn tất. Vui lòng tải lại.');
+    }
+    if (filePath.toLowerCase().endsWith('.exe')) {
+      const fd = fs.openSync(filePath, 'r');
+      const magic = Buffer.alloc(2);
+      try {
+        fs.readSync(fd, magic, 0, 2, 0);
+      } finally {
+        fs.closeSync(fd);
+      }
+      if (magic[0] !== 0x4d || magic[1] !== 0x5a) {
+        throw new Error('Tệp tải về không phải trình cài đặt Windows hợp lệ (có thể do lỗi mạng hoặc Token).');
+      }
+    }
+    return stat.size;
+  }
+
   async downloadUpdate() {
     if (this.state.status === 'downloading') return this.getState();
     const asset = this.state.asset;
@@ -214,8 +267,8 @@ class AppUpdater extends EventEmitter {
 
     const token = String((this.store && this.store.get('githubToken')) || '').trim();
     // Private repo assets MUST be downloaded via asset.apiUrl with Accept: application/octet-stream
-    const downloadUrl = token && asset.apiUrl ? asset.apiUrl : asset.browserUrl || asset.apiUrl;
-    const headers = this._getAuthHeaders('application/octet-stream');
+    const useTokenApi = Boolean(token && asset.apiUrl);
+    const downloadUrl = useTokenApi ? asset.apiUrl : asset.browserUrl || asset.apiUrl;
 
     const updateDir = path.join(os.tmpdir(), 'NetShield-Updates');
     fs.mkdirSync(updateDir, { recursive: true });
@@ -234,11 +287,7 @@ class AppUpdater extends EventEmitter {
     });
 
     try {
-      const res = await fetch(downloadUrl, {
-        headers,
-        redirect: 'follow',
-        signal: controller.signal,
-      });
+      const res = await this._fetchDownloadStream(downloadUrl, useTokenApi, controller.signal);
 
       if (!res.ok) {
         throw new Error(`Không thể tải bản cài đặt (HTTP ${res.status}).`);
@@ -275,6 +324,25 @@ class AppUpdater extends EventEmitter {
           writer.on('error', reject);
           writer.end();
         });
+      }
+
+      if (total > 0 && transferred < total) {
+        throw new Error('Quá trình tải bản cài đặt bị gián đoạn trước khi hoàn tất. Vui lòng thử lại.');
+      }
+
+      // Validate PE executable header before promoting .part -> .exe
+      const tmpCheckPath = tmpPath;
+      if (finalPath.toLowerCase().endsWith('.exe')) {
+        const fd = fs.openSync(tmpCheckPath, 'r');
+        const magic = Buffer.alloc(2);
+        try {
+          fs.readSync(fd, magic, 0, 2, 0);
+        } finally {
+          fs.closeSync(fd);
+        }
+        if (magic[0] !== 0x4d || magic[1] !== 0x5a) {
+          throw new Error('Tệp tải về không phải trình cài đặt Windows hợp lệ (có thể do lỗi mạng hoặc Token).');
+        }
       }
 
       if (fs.existsSync(finalPath)) {
@@ -329,17 +397,34 @@ class AppUpdater extends EventEmitter {
   }
 
   /**
-   * Launch the downloaded Windows NSIS installer detached.
-   * Caller should cleanly restore Windows DNS, remove firewall rules, and exit the app.
+   * Launch the downloaded Windows NSIS installer reliably and await confirmation
+   * that Windows started the installer process BEFORE the app exits.
+   *
+   * Primary method: Electron shell.openPath (native Win32 ShellExecuteExW — handles UAC,
+   * Unicode paths, and does not depend on PowerShell).
+   * Fallback method: non-detached PowerShell Start-Process -PassThru (NEVER use detached:true
+   * with powershell.exe on Windows, because DETACHED_PROCESS + ignored stdin causes PowerShell 5.1
+   * to exit silently in ~70ms without running -Command).
    */
-  launchInstaller() {
+  async launchInstaller({ openPath } = {}) {
     const filePath = this.state.downloadedPath;
-    if (!filePath || !fs.existsSync(filePath)) {
-      throw new Error('Không tìm thấy tệp cài đặt đã tải về. Vui lòng tải lại.');
+    this._verifyInstallerFile(filePath);
+
+    if (process.platform !== 'win32') {
+      throw new Error('Tính năng cài đặt tự động chỉ hỗ trợ Windows.');
     }
 
-    if (process.platform === 'win32') {
-      // Launch installer cleanly via PowerShell Start-Process so UAC elevation works reliably
+    // 1. Preferred: Electron native ShellExecuteExW (shell.openPath)
+    if (typeof openPath === 'function') {
+      const openErr = await openPath(filePath);
+      if (!openErr) {
+        return { ok: true, installerPath: filePath, method: 'shell.openPath' };
+      }
+      // If native ShellExecute failed, fall through to PowerShell Start-Process to get exact diagnostic
+    }
+
+    // 2. Fallback: Non-detached PowerShell Start-Process -PassThru with explicit error capture
+    return new Promise((resolve, reject) => {
       const child = spawn(
         'powershell.exe',
         [
@@ -348,20 +433,70 @@ class AppUpdater extends EventEmitter {
           '-ExecutionPolicy',
           'Bypass',
           '-Command',
-          'Start-Process -FilePath $env:NS_INSTALLER',
+          '$p = Start-Process -FilePath $env:NS_INSTALLER -WorkingDirectory (Split-Path -Parent $env:NS_INSTALLER) -PassThru -ErrorAction Stop; if ($p) { Write-Output $p.Id }',
         ],
         {
-          detached: true,
-          stdio: 'ignore',
+          detached: false,
+          stdio: ['ignore', 'pipe', 'pipe'],
           windowsHide: true,
           env: { ...process.env, NS_INSTALLER: filePath },
         }
       );
-      child.unref();
-      return { ok: true, installerPath: filePath };
-    }
 
-    throw new Error('Tính năng cài đặt tự động chỉ hỗ trợ Windows.');
+      let stdout = '';
+      let stderr = '';
+      let settled = false;
+
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        try {
+          child.kill();
+        } catch {
+          // ignore
+        }
+        reject(new Error('Hết thời gian chờ khởi chạy trình cài đặt. Hãy mở thư mục tệp cài đặt và chạy thủ công.'));
+      }, 20000);
+
+      child.stdout.on('data', (chunk) => {
+        stdout += chunk.toString();
+      });
+      child.stderr.on('data', (chunk) => {
+        stderr += chunk.toString();
+      });
+
+      child.on('error', (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(new Error(`Không thể khởi chạy trình cài đặt: ${err.message}`));
+      });
+
+      child.on('close', (code) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+
+        const pid = parseInt(stdout.trim().split(/\s+/).pop(), 10);
+        if (code === 0 && Number.isFinite(pid) && pid > 0) {
+          resolve({ ok: true, installerPath: filePath, pid, method: 'powershell' });
+          return;
+        }
+
+        const errText = stderr.trim();
+        if (/canceled by the user|1223/i.test(errText)) {
+          reject(new Error('Bạn đã hủy yêu cầu cấp quyền cài đặt (UAC).'));
+          return;
+        }
+        reject(
+          new Error(
+            errText
+              ? `Không thể khởi chạy trình cài đặt: ${errText.slice(0, 220)}`
+              : 'Không thể khởi chạy trình cài đặt tự động. Hãy bấm "Mở thư mục tệp" để chạy thủ công.'
+          )
+        );
+      });
+    });
   }
 }
 

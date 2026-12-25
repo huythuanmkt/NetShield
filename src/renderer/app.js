@@ -1225,6 +1225,7 @@
     const btnCheck = $('btnCheckUpdate');
     const btnDownload = $('btnDownloadUpdate');
     const btnCancel = $('btnCancelDownload');
+    const btnOpenFolder = $('btnOpenUpdateFolder');
     const btnInstall = $('btnInstallUpdate');
     const progWrap = $('updateProgressWrap');
     const notesBox = $('updateNotesBox');
@@ -1241,6 +1242,7 @@
     btnCheck.textContent = u.status === 'checking' ? 'Đang kiểm tra...' : 'Kiểm tra cập nhật';
     btnDownload.classList.toggle('hidden', u.status !== 'available');
     btnCancel.classList.toggle('hidden', u.status !== 'downloading');
+    if (btnOpenFolder) btnOpenFolder.classList.toggle('hidden', u.status !== 'downloaded');
     btnInstall.classList.toggle('hidden', u.status !== 'downloaded');
     progWrap.classList.toggle('hidden', u.status !== 'downloading');
 
@@ -2093,12 +2095,24 @@
       showToast('Đã hủy tải bản cập nhật.');
     });
 
+    $('btnOpenUpdateFolder').addEventListener('click', async () => {
+      const res = await api.openUpdateFolder();
+      if (res && !res.ok && res.error) showToast(res.error, 'err');
+    });
+
     $('btnInstallUpdate').addEventListener('click', async () => {
+      const btn = $('btnInstallUpdate');
+      btn.disabled = true;
+      btn.textContent = 'Đang khởi chạy trình cài đặt...';
       try {
         await api.installUpdate();
-        showToast('Đang khởi chạy trình cài đặt và thoát ứng dụng...');
+        showToast('Đã khởi chạy trình cài đặt! Ứng dụng đang thoát để nâng cấp...');
       } catch (err) {
-        showToast(err.message, 'err');
+        btn.disabled = false;
+        btn.textContent = 'Cài đặt & Khởi động lại';
+        const cleanMsg = String((err && err.message) || 'Không thể khởi chạy trình cài đặt.')
+          .replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/i, '');
+        showToast(cleanMsg, 'err');
       }
     });
 

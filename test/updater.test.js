@@ -10,14 +10,20 @@ const path = require('path');
 const { ConfigStore } = require('../src/config/store');
 const { AppUpdater, isNewerVersion, pickWindowsInstallerAsset } = require('../src/system/updater');
 
-describe('AppUpdater (GitHub Releases Check & Download)', () => {
+describe('AppUpdater (GitHub Releases Check, Download Verification & Installer Launch)', () => {
   let mockServer;
   let mockPort;
   let tmpDir;
+  let lastSignedReqHeaders = null;
 
   before(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'netshield-updater-test-'));
-    const fakeInstallerBytes = Buffer.alloc(4096, 0x4d); // Fake .exe payload
+    // Valid Windows PE magic header ('MZ') + payload
+    const fakeInstallerBytes = Buffer.alloc(4096, 0x00);
+    fakeInstallerBytes[0] = 0x4d; // 'M'
+    fakeInstallerBytes[1] = 0x5a; // 'Z'
+
+    const badHtmlPayload = Buffer.from('<html><body>Error 502 Bad Gateway</body></html>', 'utf8');
 
     mockServer = http.createServer((req, res) => {
       if (req.url === '/repos/huythuanmkt/NetShield/releases/latest') {
@@ -34,19 +40,37 @@ describe('AppUpdater (GitHub Releases Check & Download)', () => {
                 id: 101,
                 name: 'NetShield-DNS-Setup-1.2.0-win64.exe',
                 size: fakeInstallerBytes.length,
-                url: `http://127.0.0.1:${mockPort}/download/win64`,
+                url: `http://127.0.0.1:${mockPort}/api-asset/win64`,
                 browser_download_url: `http://127.0.0.1:${mockPort}/download/win64`,
               },
               {
                 id: 102,
                 name: 'NetShield-DNS-Setup-1.2.0-win86.exe',
                 size: fakeInstallerBytes.length,
-                url: `http://127.0.0.1:${mockPort}/download/win86`,
+                url: `http://127.0.0.1:${mockPort}/api-asset/win86`,
                 browser_download_url: `http://127.0.0.1:${mockPort}/download/win86`,
               },
             ],
           })
         );
+        return;
+      }
+
+      if (req.url === '/api-asset/win64' || req.url === '/api-asset/win86') {
+        res.writeHead(302, {
+          Location: `http://127.0.0.1:${mockPort}/signed-blob/win`,
+        });
+        res.end();
+        return;
+      }
+
+      if (req.url === '/signed-blob/win') {
+        lastSignedReqHeaders = { ...req.headers };
+        res.writeHead(200, {
+          'Content-Type': 'application/octet-stream',
+          'Content-Length': String(fakeInstallerBytes.length),
+        });
+        res.end(fakeInstallerBytes);
         return;
       }
 
@@ -56,6 +80,15 @@ describe('AppUpdater (GitHub Releases Check & Download)', () => {
           'Content-Length': String(fakeInstallerBytes.length),
         });
         res.end(fakeInstallerBytes);
+        return;
+      }
+
+      if (req.url === '/download/corrupt-html') {
+        res.writeHead(200, {
+          'Content-Type': 'text/html',
+          'Content-Length': String(badHtmlPayload.length),
+        });
+        res.end(badHtmlPayload);
         return;
       }
 
@@ -90,7 +123,7 @@ describe('AppUpdater (GitHub Releases Check & Download)', () => {
     assert.equal(pickWindowsInstallerAsset(assets, 'ia32').name, 'NetShield-DNS-Setup-1.0.0-win86.exe');
   });
 
-  it('checks for updates and downloads installer with progress', async () => {
+  it('checks for updates, verifies MZ header, downloads cleanly, and launches via openPath', async () => {
     const store = new ConfigStore(tmpDir);
     const updater = new AppUpdater({
       currentVersion: '1.0.0',
@@ -108,12 +141,81 @@ describe('AppUpdater (GitHub Releases Check & Download)', () => {
     assert.equal(state2.progress.percent, 100);
     assert.ok(state2.downloadedPath && fs.existsSync(state2.downloadedPath));
 
+    let openedPath = null;
+    const launchRes = await updater.launchInstaller({
+      openPath: async (p) => {
+        openedPath = p;
+        return '';
+      },
+    });
+    assert.equal(launchRes.ok, true);
+    assert.equal(launchRes.method, 'shell.openPath');
+    assert.equal(openedPath, state2.downloadedPath);
+
     // Cleanup downloaded temp file
     try {
       fs.unlinkSync(state2.downloadedPath);
     } catch {
       // ignore
     }
+  });
+
+  it('strips Authorization header on private repo 302 asset redirect', async () => {
+    lastSignedReqHeaders = null;
+    const store = new ConfigStore(tmpDir);
+    store.update({ githubToken: 'ghp_test_token_12345' });
+    const updater = new AppUpdater({
+      currentVersion: '1.0.0',
+      store,
+      apiBase: `http://127.0.0.1:${mockPort}`,
+    });
+
+    await updater.checkForUpdates();
+    const st = await updater.downloadUpdate();
+    assert.equal(st.status, 'downloaded');
+    assert.ok(lastSignedReqHeaders);
+    assert.equal(lastSignedReqHeaders.authorization, undefined);
+
+    try {
+      fs.unlinkSync(st.downloadedPath);
+    } catch {
+      // ignore
+    }
+    store.update({ githubToken: '' });
+  });
+
+  it('rejects non-MZ corrupt downloads instead of marking them downloaded', async () => {
+    const store = new ConfigStore(tmpDir);
+    const updater = new AppUpdater({
+      currentVersion: '1.0.0',
+      store,
+      apiBase: `http://127.0.0.1:${mockPort}`,
+    });
+    updater.state.status = 'available';
+    updater.state.asset = {
+      id: 999,
+      name: 'NetShield-DNS-Setup-9.9.9-win64.exe',
+      size: 46,
+      apiUrl: `http://127.0.0.1:${mockPort}/download/corrupt-html`,
+      browserUrl: `http://127.0.0.1:${mockPort}/download/corrupt-html`,
+    };
+
+    const st = await updater.downloadUpdate();
+    assert.equal(st.status, 'error');
+    assert.match(st.error, /không phải trình cài đặt Windows hợp lệ/i);
+  });
+
+  it('launches valid Windows binary cleanly via non-detached PowerShell fallback', async () => {
+    if (process.platform !== 'win32') return;
+    const store = new ConfigStore(tmpDir);
+    const updater = new AppUpdater({ currentVersion: '1.0.0', store });
+    // Use standard headless Windows binary where.exe so no GUI pops up during automated test
+    updater.state.downloadedPath = 'C:\\Windows\\System32\\where.exe';
+
+    const res = await updater.launchInstaller();
+    assert.equal(res.ok, true);
+    assert.equal(res.method, 'powershell');
+    assert.ok(Number.isInteger(res.pid) && res.pid > 0);
   });
 
   it('reports up-to-date when current version matches latest GitHub release', async () => {

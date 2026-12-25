@@ -77,6 +77,7 @@ contextBridge.exposeInMainWorld('netshield', {
   downloadUpdate: () => ipcRenderer.invoke('update:download'),
   cancelUpdateDownload: () => ipcRenderer.invoke('update:cancel'),
   installUpdate: () => ipcRenderer.invoke('update:install'),
+  openUpdateFolder: () => ipcRenderer.invoke('update:openFolder'),
 
   // Telegram Remote Control
   saveTelegramConfig: (patch) => ipcRenderer.invoke('telegram:saveConfig', patch),

@@ -363,6 +363,14 @@ button, input, select, textarea {
 .nav-pill { background: var(--surface-recessed); color: var(--muted); border: 1px solid var(--border-soft); }
 .nav-pill.on { background: var(--cyan-soft); color: var(--cyan-text); border-color: var(--cyan-border); }
 .nav-count { background: var(--danger-soft); color: var(--danger-text); }
+.nav-update-dot {
+  margin-left: auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
 
 .sidebar-footer {
   margin-top: auto;
@@ -861,6 +869,7 @@ button, input, select, textarea {
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
+  white-space: nowrap;
   transition: all 0.16s var(--ease);
 }
 .seg-tab:hover { color: var(--text); }
@@ -1050,6 +1059,76 @@ button, input, select, textarea {
 
 .action-bar { display: flex; flex-wrap: wrap; gap: 10px; }
 
+/* App Updater Card */
+.update-main-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  background: var(--surface-recessed);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
+}
+.update-info { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
+.update-ver-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.update-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+.update-progress-wrap {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-recessed);
+  border: 1px solid var(--border);
+}
+.update-progress-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12.5px;
+  margin-bottom: 8px;
+}
+.update-progress-track {
+  height: 7px;
+  background: var(--border);
+  border-radius: 999px;
+  overflow: hidden;
+}
+.update-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--cyan), var(--accent));
+  border-radius: 999px;
+  transition: width 0.2s var(--ease);
+}
+
+.update-notes {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-recessed);
+  border: 1px solid var(--border);
+}
+.update-notes-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+  font-size: 13px;
+}
+.update-notes-body {
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  color: var(--text-soft);
+  white-space: pre-wrap;
+  max-height: 130px;
+  overflow-y: auto;
+  line-height: 1.5;
+}
+.update-token-section {
+  margin-top: 6px;
+}
+
 /* Inputs & Selects */
 .input, .select {
   background: var(--surface-recessed);
@@ -1094,6 +1173,12 @@ button, input, select, textarea {
   color: var(--btn-primary-text);
 }
 .btn-primary:hover { background: var(--btn-primary-hover); }
+
+.btn-accent {
+  background: var(--accent);
+  color: #ffffff;
+}
+.btn-accent:hover { filter: brightness(1.08); }
 
 .btn-secondary {
   background: var(--btn-secondary-bg);

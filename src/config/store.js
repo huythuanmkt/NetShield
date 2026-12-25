@@ -13,6 +13,8 @@ const DEFAULT_CONFIG = {
   minimizeToTrayOnClose: true,
   autoUpdateLists: true,
   autoUpdateIntervalHours: 24,
+  autoCheckAppUpdates: true,
+  githubToken: '',
   dnsPort: 53,
   setupServerPort: 8530,
   upstreamPreset: 'cloudflare',

@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
-const { app, BrowserWindow, Tray, Menu, ipcMain, clipboard, nativeImage } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, clipboard, nativeImage, shell } = require('electron');
 const QRCode = require('qrcode');
 
 const { ConfigStore } = require('./config/store');
@@ -12,7 +12,9 @@ const { DnsServer } = require('./dns/dnsServer');
 const { UPSTREAM_PRESETS } = require('./dns/blocklistSources');
 const { SetupServer } = require('./web/setupServer');
 const { generateAllIcons } = require('./system/iconGenerator');
+const { AppUpdater } = require('./system/updater');
 const winNet = require('./system/windowsNetwork');
+const pkg = require('../package.json');
 
 let mainWindow = null;
 let tray = null;
@@ -20,6 +22,7 @@ let store = null;
 let filterEngine = null;
 let dnsServer = null;
 let setupServer = null;
+let updater = null;
 
 let isQuitting = false;
 let hasShownTrayNotice = false;
@@ -31,6 +34,7 @@ let pendingQueryBatch = [];
 let queryFlushTimer = null;
 let statsPushTimer = null;
 let autoUpdateTimer = null;
+let appUpdateCheckTimer = null;
 
 const ASSETS_DIR = path.join(__dirname, '..', 'assets');
 
@@ -45,7 +49,8 @@ if (!gotSingleLock) {
 }
 
 function ensureIcons() {
-  const required = ['app-icon.png', 'icon-active.png', 'icon-wifi.png', 'icon-paused.png'];
+  if (app.isPackaged) return;
+  const required = ['app-icon.png', 'app-icon.ico', 'icon-active.png', 'icon-wifi.png', 'icon-paused.png'];
   const missing = required.some((f) => !fs.existsSync(path.join(ASSETS_DIR, f)));
   if (missing) {
     generateAllIcons(ASSETS_DIR);
@@ -239,6 +244,7 @@ async function buildFullState() {
       url: setupUrl,
       qrDataUrl,
     },
+    updater: updater ? updater.getState() : null,
   };
 }
 
@@ -419,6 +425,7 @@ async function quitAndCleanup() {
   if (queryFlushTimer) clearInterval(queryFlushTimer);
   if (statsPushTimer) clearInterval(statsPushTimer);
   if (autoUpdateTimer) clearInterval(autoUpdateTimer);
+  if (appUpdateCheckTimer) clearInterval(appUpdateCheckTimer);
 
   try {
     if (setupServer) await setupServer.stop();
@@ -713,6 +720,26 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('app:quit', () => quitAndCleanup());
+
+  // GitHub Auto-Updater IPC
+  ipcMain.handle('update:check', async () => updater.checkForUpdates());
+  ipcMain.handle('update:download', async () => updater.downloadUpdate());
+  ipcMain.handle('update:cancel', () => updater.cancelDownload());
+  ipcMain.handle('update:install', async () => {
+    // Launch installer only after preparing safe Windows DNS / Firewall restore on quit
+    const res = updater.launchInstaller();
+    if (res.ok) {
+      setTimeout(() => quitAndCleanup(), 350);
+    }
+    return res;
+  });
+  ipcMain.handle('system:openExternal', (_e, url) => {
+    if (typeof url === 'string' && /^https?:\/\//i.test(url)) {
+      shell.openExternal(url);
+      return true;
+    }
+    return false;
+  });
 }
 
 async function bootstrap() {
@@ -747,6 +774,17 @@ async function bootstrap() {
       primaryIp: (networkInfo && networkInfo.primaryIp) || '127.0.0.1',
       ssid: networkInfo && networkInfo.ssid,
     }),
+  });
+
+  updater = new AppUpdater({
+    currentVersion: pkg.version || app.getVersion(),
+    store,
+  });
+
+  updater.on('state', (uState) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('update:state', uState);
+    }
   });
 
   dnsServer.on('query', (entry) => {
@@ -809,6 +847,14 @@ async function bootstrap() {
   }, 2000);
 
   scheduleBackgroundListUpdates();
+
+  // Auto-check GitHub Releases for app updates (non-blocking)
+  const checkAppUpdateIfEnabled = () => {
+    if (!store.get('autoCheckAppUpdates')) return;
+    updater.checkForUpdates().catch(() => {});
+  };
+  setTimeout(checkAppUpdateIfEnabled, 6000);
+  appUpdateCheckTimer = setInterval(checkAppUpdateIfEnabled, 12 * 60 * 60 * 1000);
 }
 
 if (gotSingleLock) {

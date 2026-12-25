@@ -1,12 +1,20 @@
 {
   "name": "netshield-dns",
   "version": "1.0.0",
-  "description": "Ứng dụng chặn quảng cáo DNS cho Windows và chia sẻ bộ lọc qua Wi-Fi cho điện thoại",
+  "description": "NetShield - Giám sát chặn quảng cáo theo thời gian thực cho Windows và chia sẻ bộ lọc qua Wi-Fi",
+  "author": "huythuanmkt",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/huythuanmkt/NetShield.git"
+  },
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
     "test": "node --test test/*.test.js",
-    "generate-icons": "node src/system/iconGenerator.js"
+    "generate-icons": "node src/system/iconGenerator.js",
+    "build:win64": "electron-builder --win nsis --x64 --config.nsis.artifactName=NetShield-DNS-Setup-${version}-win64.exe",
+    "build:win86": "electron-builder --win nsis --ia32 --config.nsis.artifactName=NetShield-DNS-Setup-${version}-win86.exe",
+    "build:win": "npm run generate-icons && npm run build:win64 && npm run build:win86"
   },
   "keywords": [
     "dns",
@@ -21,6 +29,52 @@
     "qrcode": "^1.5.4"
   },
   "devDependencies": {
-    "electron": "^35.0.0"
+    "electron": "^35.0.0",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.huythuanmkt.netshield",
+    "productName": "NetShield DNS",
+    "directories": {
+      "output": "dist"
+    },
+    "asar": true,
+    "asarUnpack": [
+      "assets/**"
+    ],
+    "files": [
+      "src/**/*",
+      "data/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "win": {
+      "icon": "assets/app-icon.ico",
+      "requestedExecutionLevel": "requireAdministrator",
+      "signAndEditExecutable": true,
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64",
+            "ia32"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "NetShield DNS",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false,
+      "installerIcon": "assets/app-icon.ico",
+      "uninstallerIcon": "assets/app-icon.ico",
+      "installerHeaderIcon": "assets/app-icon.ico",
+      "uninstallDisplayName": "NetShield DNS"
+    }
   }
 }

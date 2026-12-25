@@ -201,6 +201,37 @@ function renderShieldIcon(size, variant) {
   return encodePng(size, size, rgba);
 }
 
+/**
+ * Package multiple PNG images into a modern multi-resolution Windows .ico file.
+ * Supported natively by Windows Vista/7/10/11 and electron-builder / NSIS.
+ */
+function encodeIcoFromPngs(entries) {
+  const count = entries.length;
+  const header = Buffer.alloc(6);
+  header.writeUInt16LE(0, 0); // Reserved
+  header.writeUInt16LE(1, 2); // Type: 1 = ICO
+  header.writeUInt16LE(count, 4);
+
+  const dirEntries = [];
+  let offset = 6 + count * 16;
+
+  for (const { size, png } of entries) {
+    const entry = Buffer.alloc(16);
+    entry[0] = size >= 256 ? 0 : size; // width (0 means 256)
+    entry[1] = size >= 256 ? 0 : size; // height (0 means 256)
+    entry[2] = 0; // color palette
+    entry[3] = 0; // reserved
+    entry.writeUInt16LE(1, 4); // color planes
+    entry.writeUInt16LE(32, 6); // bits per pixel
+    entry.writeUInt32LE(png.length, 8); // image bytes
+    entry.writeUInt32LE(offset, 12); // image offset
+    dirEntries.push(entry);
+    offset += png.length;
+  }
+
+  return Buffer.concat([header, ...dirEntries, ...entries.map((e) => e.png)]);
+}
+
 function generateAllIcons(assetsDir) {
   const dir = assetsDir || path.join(__dirname, '..', '..', 'assets');
   fs.mkdirSync(dir, { recursive: true });
@@ -212,11 +243,25 @@ function generateAllIcons(assetsDir) {
     { file: 'icon-paused.png', size: 64, variant: 'paused' },
   ];
 
+  const created = [];
   for (const o of outputs) {
     const png = renderShieldIcon(o.size, o.variant);
-    fs.writeFileSync(path.join(dir, o.file), png);
+    const outPath = path.join(dir, o.file);
+    fs.writeFileSync(outPath, png);
+    created.push(outPath);
   }
-  return outputs.map((o) => path.join(dir, o.file));
+
+  // Generate multi-resolution Windows .ico for Electron exe & NSIS installer
+  const icoSizes = [256, 64, 48, 32, 16];
+  const icoEntries = icoSizes.map((size) => ({
+    size,
+    png: renderShieldIcon(size, 'wifi'),
+  }));
+  const icoPath = path.join(dir, 'app-icon.ico');
+  fs.writeFileSync(icoPath, encodeIcoFromPngs(icoEntries));
+  created.push(icoPath);
+
+  return created;
 }
 
 if (require.main === module) {

@@ -222,6 +222,9 @@
     if (!settingsDirty) {
       renderSettingsView(state);
     }
+    if (state.updater) {
+      renderUpdaterState(state.updater);
+    }
     $('cacheStatsText').textContent = `Cache hiện tại: ${fmtNum(dashboard.status.cache.size)} mục • Hit rate: ${cacheRate}%`;
   }
 
@@ -569,8 +572,102 @@
     $('chkAutoFirewall').checked = Boolean(cfg.autoManageFirewall);
     $('chkMinimizeTray').checked = Boolean(cfg.minimizeToTrayOnClose);
     $('chkAutoUpdate').checked = Boolean(cfg.autoUpdateLists);
+    $('chkAutoAppUpdate').checked = cfg.autoCheckAppUpdates !== false;
+    $('inpGithubToken').value = cfg.githubToken || '';
     $('inpDnsPort').value = cfg.dnsPort || 53;
     $('inpSetupPort').value = cfg.setupServerPort || 8530;
+  }
+
+  function fmtBytes(bytes) {
+    const b = Number(bytes || 0);
+    if (b >= 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(1)} MB`;
+    if (b >= 1024) return `${(b / 1024).toFixed(0)} KB`;
+    return `${b} B`;
+  }
+
+  function renderUpdaterState(u) {
+    if (!u) return;
+    const statusPill = $('updateStatusPill');
+    const headline = $('updateHeadline');
+    const detail = $('updateDetailText');
+    const archPill = $('updateArchPill');
+    const btnCheck = $('btnCheckUpdate');
+    const btnDownload = $('btnDownloadUpdate');
+    const btnCancel = $('btnCancelDownload');
+    const btnInstall = $('btnInstallUpdate');
+    const progWrap = $('updateProgressWrap');
+    const notesBox = $('updateNotesBox');
+    const navDot = $('navUpdateDot');
+
+    archPill.textContent = u.archLabel || 'win64';
+
+    const hasNew = u.status === 'available' || u.status === 'downloading' || u.status === 'downloaded';
+    if (navDot) navDot.classList.toggle('hidden', !hasNew);
+
+    btnCheck.disabled = u.status === 'checking' || u.status === 'downloading';
+    btnCheck.textContent = u.status === 'checking' ? 'Đang kiểm tra...' : 'Kiểm tra cập nhật';
+    btnDownload.classList.toggle('hidden', u.status !== 'available');
+    btnCancel.classList.toggle('hidden', u.status !== 'downloading');
+    btnInstall.classList.toggle('hidden', u.status !== 'downloaded');
+    progWrap.classList.toggle('hidden', u.status !== 'downloading');
+
+    if (u.status === 'checking') {
+      statusPill.textContent = 'Đang kiểm tra';
+      statusPill.className = 'pill pill-cyan';
+      headline.textContent = `Phiên bản hiện tại: v${u.currentVersion}`;
+      detail.textContent = 'Đang kết nối tới GitHub Releases...';
+    } else if (u.status === 'up-to-date') {
+      statusPill.textContent = `v${u.currentVersion} • Mới nhất ✓`;
+      statusPill.className = 'pill pill-ok';
+      headline.textContent = `Bạn đang dùng phiên bản mới nhất (v${u.currentVersion})`;
+      detail.textContent = u.lastCheckedAt ? `Kiểm tra lúc ${fmtDateTime(u.lastCheckedAt)}` : '';
+    } else if (u.status === 'available') {
+      statusPill.textContent = `Có bản mới v${u.latestVersion}`;
+      statusPill.className = 'pill pill-ok';
+      headline.textContent = `Đã có bản cập nhật mới: v${u.latestVersion}`;
+      const sizeStr = u.asset && u.asset.size ? ` (${fmtBytes(u.asset.size)})` : '';
+      detail.textContent = u.asset
+        ? `Tệp cài đặt phù hợp: ${u.asset.name}${sizeStr}`
+        : `Phiên bản hiện tại v${u.currentVersion} → v${u.latestVersion}`;
+      btnDownload.textContent = `Tải về v${u.latestVersion}`;
+    } else if (u.status === 'downloading') {
+      const pct = (u.progress && u.progress.percent) || 0;
+      statusPill.textContent = `Đang tải ${pct}%`;
+      statusPill.className = 'pill pill-cyan';
+      headline.textContent = `Đang tải bản cài đặt v${u.latestVersion || ''}`;
+      detail.textContent = u.asset ? u.asset.name : 'Đang tải tệp cài đặt...';
+      $('updateProgressLabel').textContent = u.progress && u.progress.total
+        ? `Đã tải ${fmtBytes(u.progress.transferred)} / ${fmtBytes(u.progress.total)}`
+        : `Đã tải ${fmtBytes(u.progress && u.progress.transferred)}`;
+      $('updateProgressPct').textContent = `${pct}%`;
+      $('updateProgressFill').style.width = `${pct}%`;
+    } else if (u.status === 'downloaded') {
+      statusPill.textContent = `Sẵn sàng cài v${u.latestVersion}`;
+      statusPill.className = 'pill pill-ok';
+      headline.textContent = `Đã tải xong NetShield DNS v${u.latestVersion}`;
+      detail.textContent = 'Nhấn "Cài đặt & Khởi động lại" — DNS Windows sẽ được tự động khôi phục an toàn trước khi nâng cấp.';
+    } else if (u.status === 'error') {
+      statusPill.textContent = 'Lỗi kiểm tra';
+      statusPill.className = 'pill pill-warn';
+      headline.textContent = `Phiên bản hiện tại: v${u.currentVersion}`;
+      detail.textContent = u.error || 'Không thể kiểm tra bản cập nhật.';
+      if (u.needsAuthHint) {
+        $('ghTokenForm').classList.remove('hidden');
+      }
+    } else {
+      statusPill.textContent = `v${u.currentVersion}`;
+      statusPill.className = 'pill';
+      headline.textContent = `Phiên bản hiện tại: v${u.currentVersion}`;
+      detail.textContent = 'Nhấn "Kiểm tra cập nhật" để tìm phiên bản mới trên GitHub.';
+    }
+
+    if (hasNew && u.releaseNotes) {
+      notesBox.classList.remove('hidden');
+      $('updateNotesTitle').textContent = u.releaseName || `Ghi chú phiên bản v${u.latestVersion}`;
+      $('updateNotesBody').textContent = u.releaseNotes;
+    } else {
+      notesBox.classList.add('hidden');
+    }
   }
 
   // ---- Wire Events ----
@@ -936,6 +1033,53 @@
     instantToggle('chkAutoFirewall', 'autoManageFirewall');
     instantToggle('chkMinimizeTray', 'minimizeToTrayOnClose');
     instantToggle('chkAutoUpdate', 'autoUpdateLists');
+    instantToggle('chkAutoAppUpdate', 'autoCheckAppUpdates');
+
+    // App Updater actions
+    $('btnCheckUpdate').addEventListener('click', async () => {
+      const uState = await api.checkUpdates();
+      renderUpdaterState(uState);
+      if (uState.status === 'up-to-date') showToast('Bạn đang dùng phiên bản mới nhất.');
+      else if (uState.status === 'available') showToast(`Đã tìm thấy phiên bản mới v${uState.latestVersion}!`);
+      else if (uState.status === 'error') showToast(uState.error || 'Không kiểm tra được cập nhật.', 'err');
+    });
+
+    $('btnDownloadUpdate').addEventListener('click', async () => {
+      const uState = await api.downloadUpdate();
+      renderUpdaterState(uState);
+      if (uState.status === 'downloaded') showToast('Đã tải xong bản cài đặt! Nhấn Cài đặt để nâng cấp.');
+      else if (uState.status === 'error') showToast(uState.error || 'Lỗi khi tải bản cập nhật.', 'err');
+    });
+
+    $('btnCancelDownload').addEventListener('click', async () => {
+      const uState = await api.cancelUpdateDownload();
+      renderUpdaterState(uState);
+      showToast('Đã hủy tải bản cập nhật.');
+    });
+
+    $('btnInstallUpdate').addEventListener('click', async () => {
+      try {
+        await api.installUpdate();
+        showToast('Đang khởi chạy trình cài đặt và thoát ứng dụng...');
+      } catch (err) {
+        showToast(err.message, 'err');
+      }
+    });
+
+    $('btnOpenReleasePage').addEventListener('click', () => {
+      const url = (appState && appState.updater && appState.updater.releaseUrl) || 'https://github.com/huythuanmkt/NetShield/releases';
+      api.openExternal(url);
+    });
+
+    $('btnToggleGhToken').addEventListener('click', () => {
+      $('ghTokenForm').classList.toggle('hidden');
+    });
+
+    $('btnSaveGhToken').addEventListener('click', async () => {
+      const token = $('inpGithubToken').value.trim();
+      await api.updateSettings({ githubToken: token });
+      showToast(token ? 'Đã lưu GitHub Token.' : 'Đã xóa GitHub Token.');
+    });
 
     $('btnFlushCache').addEventListener('click', async () => {
       await api.flushDnsCache();
@@ -994,6 +1138,11 @@
     api.onUpdateProgress((info) => {
       $('listUpdateBanner').classList.remove('hidden');
       $('listUpdateText').textContent = `Đang tải (${info.index + 1}/${info.total}): ${info.source.name}...`;
+    });
+
+    api.onAppUpdateState((uState) => {
+      if (appState) appState.updater = uState;
+      renderUpdaterState(uState);
     });
 
     const initialState = await api.getState();

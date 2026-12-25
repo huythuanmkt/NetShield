@@ -47,6 +47,13 @@ contextBridge.exposeInMainWorld('netshield', {
   // Window controls
   minimizeToTray: () => ipcRenderer.invoke('window:hideToTray'),
   quitApp: () => ipcRenderer.invoke('app:quit'),
+  openExternal: (url) => ipcRenderer.invoke('system:openExternal', url),
+
+  // App Updates (GitHub Releases)
+  checkUpdates: () => ipcRenderer.invoke('update:check'),
+  downloadUpdate: () => ipcRenderer.invoke('update:download'),
+  cancelUpdateDownload: () => ipcRenderer.invoke('update:cancel'),
+  installUpdate: () => ipcRenderer.invoke('update:install'),
 
   // Real-time event subscriptions
   onStateUpdate: (cb) => {
@@ -63,5 +70,10 @@ contextBridge.exposeInMainWorld('netshield', {
     const handler = (_e, info) => cb(info);
     ipcRenderer.on('filter:updateProgress', handler);
     return () => ipcRenderer.removeListener('filter:updateProgress', handler);
+  },
+  onAppUpdateState: (cb) => {
+    const handler = (_e, info) => cb(info);
+    ipcRenderer.on('update:state', handler);
+    return () => ipcRenderer.removeListener('update:state', handler);
   },
 });

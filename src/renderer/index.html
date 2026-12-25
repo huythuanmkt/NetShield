@@ -73,6 +73,7 @@
         <button class="nav-item" data-view="settings">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
           <span>Cài đặt</span>
+          <span class="nav-update-dot hidden" id="navUpdateDot" title="Có bản cập nhật mới"></span>
         </button>
       </nav>
 
@@ -690,6 +691,71 @@
             <button class="btn btn-secondary" id="btnFlushCache">Xóa bộ nhớ đệm DNS (App + Windows)</button>
             <button class="btn btn-secondary" id="btnApplyWinDnsManual">Áp dụng DNS 127.0.0.1 cho Windows</button>
             <button class="btn btn-danger" id="btnRestoreWinDnsManual">Khôi phục DNS gốc Windows (Khẩn cấp)</button>
+          </div>
+        </div>
+
+        <!-- App Updates (GitHub Releases) -->
+        <div class="card update-card" id="updateCard">
+          <div class="card-header">
+            <div>
+              <h3>Cập nhật phần mềm</h3>
+              <span class="muted small" id="updateSubtitle">Tự động kiểm tra và tải bản cài đặt mới nhất từ GitHub Releases</span>
+            </div>
+            <span class="pill tabular" id="updateStatusPill">v1.0.0</span>
+          </div>
+
+          <div class="update-main-row">
+            <div class="update-info">
+              <div class="update-ver-line">
+                <strong id="updateHeadline">Phiên bản hiện tại: v1.0.0</strong>
+                <span class="pill pill-muted tabular" id="updateArchPill">win64</span>
+              </div>
+              <div class="muted small" id="updateDetailText">Chưa kiểm tra bản cập nhật trong phiên này.</div>
+            </div>
+
+            <div class="update-actions">
+              <button class="btn btn-secondary btn-sm" id="btnCheckUpdate">Kiểm tra cập nhật</button>
+              <button class="btn btn-primary btn-sm hidden" id="btnDownloadUpdate">Tải về bản mới</button>
+              <button class="btn btn-ghost btn-sm hidden" id="btnCancelDownload">Hủy tải</button>
+              <button class="btn btn-accent btn-sm hidden" id="btnInstallUpdate">Cài đặt &amp; Khởi động lại</button>
+            </div>
+          </div>
+
+          <div id="updateProgressWrap" class="update-progress-wrap hidden">
+            <div class="update-progress-meta">
+              <span id="updateProgressLabel">Đang tải xuống...</span>
+              <span class="mono small tabular" id="updateProgressPct">0%</span>
+            </div>
+            <div class="update-progress-track">
+              <div class="update-progress-fill" id="updateProgressFill" style="width: 0%"></div>
+            </div>
+          </div>
+
+          <div id="updateNotesBox" class="update-notes hidden">
+            <div class="update-notes-header">
+              <strong id="updateNotesTitle">Ghi chú phát hành</strong>
+              <button class="btn btn-link btn-xs" id="btnOpenReleasePage">Xem trên GitHub →</button>
+            </div>
+            <pre id="updateNotesBody" class="update-notes-body"></pre>
+          </div>
+
+          <div class="setting-toggle-row" style="margin-top: 10px; border-top: 1px solid var(--border-soft); padding-top: 12px;">
+            <div>
+              <div class="setting-title">Tự động kiểm tra bản cập nhật khi mở ứng dụng</div>
+              <div class="muted small">Kiểm tra ngầm bản phát hành mới nhất trên GitHub và thông báo ngay khi có bản mới.</div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="chkAutoAppUpdate">
+              <span class="slider"></span>
+            </label>
+          </div>
+
+          <div class="update-token-section">
+            <button class="btn btn-link btn-xs" id="btnToggleGhToken" type="button">Cấu hình GitHub Token (dành cho Repo Private)</button>
+            <div id="ghTokenForm" class="inline-form hidden" style="margin-top: 8px; margin-bottom: 0;">
+              <input type="password" id="inpGithubToken" class="input" placeholder="Dán GitHub Personal Access Token có quyền đọc Releases (tùy chọn)">
+              <button class="btn btn-secondary btn-sm" id="btnSaveGhToken">Lưu Token</button>
+            </div>
           </div>
         </div>
       </section>

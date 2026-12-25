@@ -1,0 +1,20 @@
+# Dependencies
+node_modules/
+
+# Build / Release outputs
+dist/
+out/
+release/
+
+# Runtime data & logs
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Environment / local secrets
+.env
+.env.local
+dns-backup.json
+config.json

@@ -1,0 +1,26 @@
+{
+  "name": "netshield-dns",
+  "version": "1.0.0",
+  "description": "Ứng dụng chặn quảng cáo DNS cho Windows và chia sẻ bộ lọc qua Wi-Fi cho điện thoại",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js",
+    "generate-icons": "node src/system/iconGenerator.js"
+  },
+  "keywords": [
+    "dns",
+    "adblocker",
+    "wifi",
+    "windows",
+    "electron"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "dns-packet": "^5.6.1",
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0"
+  }
+}

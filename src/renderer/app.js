@@ -13,9 +13,13 @@
   let editingRuleIp = null;
   let settingsDirty = false;
   let telegramTokenDirty = false;
+  let tgDigestTimeDirty = false;
   let currentTheme = 'dark';
   let sidebarCollapsed = false;
+  let chartRange = 'live'; // 'live' | '7d' | '30d'
+  let lastDiagnostics = null;
   let pauseCountdownTimer = null;
+  let focusCountdownTimer = null;
   let pairCountdownTimer = null;
 
   const $ = (id) => document.getElementById(id);
@@ -29,7 +33,7 @@
     if (btn) btn.classList.toggle('active', sidebarCollapsed);
     if (chk) chk.checked = sidebarCollapsed;
     if (activeView === 'dashboard' && appState) {
-      setTimeout(() => drawTrafficChart(appState.dashboard.timeline || []), 240);
+      setTimeout(() => drawTrafficChart(appState.dashboard), 240);
     }
   }
 
@@ -59,12 +63,20 @@
     });
 
     if (activeView === 'dashboard' && appState) {
-      drawTrafficChart(appState.dashboard.timeline || []);
+      drawTrafficChart(appState.dashboard);
     }
   }
 
   function fmtNum(n) {
     return Number(n || 0).toLocaleString('vi-VN');
+  }
+
+  function fmtDataSize(bytes) {
+    const b = Number(bytes || 0);
+    if (b >= 1024 * 1024 * 1024) return `${(b / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+    if (b >= 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(1)} MB`;
+    if (b >= 1024) return `${(b / 1024).toFixed(0)} KB`;
+    return `${b} B`;
   }
 
   function escapeHtml(s) {
@@ -117,7 +129,106 @@
     if (viewName === 'logs') {
       loadQueryLogs();
     } else if (viewName === 'dashboard' && appState) {
-      drawTrafficChart(appState.dashboard.timeline);
+      drawTrafficChart(appState.dashboard);
+    } else if (viewName === 'wifi' && appState) {
+      renderWifiView(appState);
+    } else if (viewName === 'services' && appState) {
+      renderServicesView(appState);
+    }
+  }
+
+  function renderFocusBar(focusUntil) {
+    const bar = $('focusModeBar');
+    if (!bar) return;
+    const isActive = Boolean(focusUntil && focusUntil > Date.now());
+    bar.classList.toggle('active', isActive);
+    $('pillFocusCountdown').classList.toggle('hidden', !isActive);
+    $('focusPresetBtns').classList.toggle('hidden', isActive);
+    $('btnStopFocus').classList.toggle('hidden', !isActive);
+
+    if (focusCountdownTimer) {
+      clearInterval(focusCountdownTimer);
+      focusCountdownTimer = null;
+    }
+
+    if (isActive) {
+      const updateText = () => {
+        if (!appState || !appState.focusUntil || appState.focusUntil <= Date.now()) {
+          clearInterval(focusCountdownTimer);
+          focusCountdownTimer = null;
+          return;
+        }
+        const rem = fmtCountdown(appState.focusUntil - Date.now());
+        $('pillFocusCountdown').textContent = `Tập trung • còn ${rem}`;
+        $('focusModeDesc').textContent = `Đang chặn mạng xã hội, YouTube, mua sắm & game — tự động mở lại sau ${rem}`;
+      };
+      updateText();
+      focusCountdownTimer = setInterval(updateText, 1000);
+    } else {
+      $('focusModeDesc').textContent = 'Tạm chặn nhanh TikTok, Facebook, Instagram, YouTube, Mua sắm & Game trong 1 chạm';
+    }
+  }
+
+  function renderDashboardStats(dashboard) {
+    if (!dashboard) return;
+    $('navBlockedBadge').textContent = fmtNum(dashboard.sessionStats.blockedQueries);
+    $('pillRuleCount').textContent = `${fmtNum(dashboard.filterSummary.totalBlockedRules)} luật chặn`;
+
+    const total = dashboard.sessionStats.totalQueries || 0;
+    const blocked = dashboard.sessionStats.blockedQueries || 0;
+    const rate = total > 0 ? ((blocked / total) * 100).toFixed(1) : '0.0';
+    const cacheStats = (dashboard.status && dashboard.status.cache) || {};
+    const cacheTotal = (cacheStats.hits || 0) + (cacheStats.misses || 0);
+    const cacheRate = cacheTotal > 0 ? Math.round(((cacheStats.hits || 0) / cacheTotal) * 100) : 0;
+
+    $('statTotalQueries').textContent = fmtNum(total);
+    $('statLifetimeTotal').textContent = fmtNum(dashboard.lifetimeStats.totalQueries);
+    $('statCacheHit').textContent = `${cacheRate}%`;
+    $('statBlockedQueries').textContent = fmtNum(blocked);
+    $('statLifetimeBlocked').textContent = fmtNum(dashboard.lifetimeStats.blockedQueries);
+    const savedEl = $('statSavedData');
+    if (savedEl) savedEl.textContent = fmtDataSize(dashboard.lifetimeStats.estimatedSavedBytes || 0);
+    $('statBlockRate').textContent = `${rate}%`;
+    $('statBlockRateBar').style.width = `${Math.min(100, Number(rate))}%`;
+
+    const devices = dashboard.devices || [];
+    const phoneCount = devices.filter((d) => !d.isLocal).length;
+    $('statDeviceCount').textContent = fmtNum(Math.max(1, devices.length));
+    $('statDeviceSub').textContent = phoneCount > 0
+      ? `Máy tính này + ${phoneCount} thiết bị Wi-Fi`
+      : 'Chỉ máy tính này';
+
+    if (activeView === 'dashboard') {
+      drawTrafficChart(dashboard);
+    }
+    renderTopBlocked(dashboard.topBlocked || []);
+
+    const pruned = (dashboard.filterSummary && dashboard.filterSummary.prunedSubdomainsCount) || 0;
+    const staleHits = cacheStats.staleHits || 0;
+    const negHits = cacheStats.negativeHits || 0;
+    const extraParts = [];
+    if (staleHits > 0) extraParts.push(`Tối ưu: ${fmtNum(staleHits)}`);
+    if (negHits > 0) extraParts.push(`NXDOMAIN: ${fmtNum(negHits)}`);
+    if (pruned > 0) extraParts.push(`Đã tối ưu RAM: -${fmtNum(pruned)} miền trùng`);
+    $('cacheStatsText').textContent =
+      `Cache hiện tại: ${fmtNum(cacheStats.size || 0)} mục • Hit rate: ${cacheRate}%` +
+      (extraParts.length ? ` • ${extraParts.join(' • ')}` : '');
+  }
+
+  function applyStatsTick(tick) {
+    if (!appState || !tick || !tick.dashboard) return;
+    appState.dashboard = tick.dashboard;
+    appState.pausedUntil = tick.pausedUntil || null;
+    appState.focusUntil = tick.focusUntil || null;
+
+    renderFocusBar(appState.focusUntil);
+    renderDashboardStats(tick.dashboard);
+    updateDeviceDropdown(tick.dashboard.devices || []);
+
+    if (activeView === 'wifi') {
+      renderWifiView(appState);
+    } else if (activeView === 'services') {
+      renderServicesView(appState);
     }
   }
 
@@ -132,6 +243,7 @@
       serverError,
       setupServer,
       pausedUntil,
+      focusUntil,
       ipChangeAlert,
       securityAlerts,
     } = state;
@@ -276,33 +388,11 @@
     fwPill.textContent = network.firewallEnabled ? 'Firewall LAN: Đã mở ✓' : 'Firewall LAN: Đóng';
     fwPill.className = `pill ${network.firewallEnabled ? 'pill-ok' : 'pill-muted'}`;
 
-    // KPIs
-    const total = dashboard.sessionStats.totalQueries || 0;
-    const blocked = dashboard.sessionStats.blockedQueries || 0;
-    const rate = total > 0 ? ((blocked / total) * 100).toFixed(1) : '0.0';
-    const cacheTotal = (dashboard.status.cache.hits || 0) + (dashboard.status.cache.misses || 0);
-    const cacheRate = cacheTotal > 0 ? Math.round((dashboard.status.cache.hits / cacheTotal) * 100) : 0;
-
-    $('statTotalQueries').textContent = fmtNum(total);
-    $('statLifetimeTotal').textContent = fmtNum(dashboard.lifetimeStats.totalQueries);
-    $('statCacheHit').textContent = `${cacheRate}%`;
-    $('statBlockedQueries').textContent = fmtNum(blocked);
-    $('statLifetimeBlocked').textContent = fmtNum(dashboard.lifetimeStats.blockedQueries);
-    $('statBlockRate').textContent = `${rate}%`;
-    $('statBlockRateBar').style.width = `${Math.min(100, Number(rate))}%`;
+    // Focus Mode Bar + KPIs + Chart + Top Blocked + Cache summary
+    renderFocusBar(focusUntil);
+    renderDashboardStats(dashboard);
 
     const devices = dashboard.devices || [];
-    const phoneCount = devices.filter((d) => !d.isLocal).length;
-    $('statDeviceCount').textContent = fmtNum(Math.max(1, devices.length));
-    $('statDeviceSub').textContent = phoneCount > 0
-      ? `Máy tính này + ${phoneCount} thiết bị Wi-Fi`
-      : 'Chỉ máy tính này';
-
-    // Chart & Top Blocked
-    if (activeView === 'dashboard') {
-      drawTrafficChart(dashboard.timeline || []);
-    }
-    renderTopBlocked(dashboard.topBlocked || []);
 
     // Wi-Fi View
     renderWifiView(state);
@@ -328,7 +418,6 @@
     if (state.updater) {
       renderUpdaterState(state.updater);
     }
-    $('cacheStatsText').textContent = `Cache hiện tại: ${fmtNum(dashboard.status.cache.size)} mục • Hit rate: ${cacheRate}%`;
   }
 
   function renderTopBlocked(items) {
@@ -353,11 +442,38 @@
       .join('');
   }
 
-  function drawTrafficChart(timeline) {
+  function drawTrafficChart(dashboardOrTimeline) {
     const canvas = $('trafficChart');
     if (!canvas) return;
     const rect = canvas.parentElement.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
+
+    const dash = Array.isArray(dashboardOrTimeline)
+      ? { timeline: dashboardOrTimeline, daily7: [], daily30: [] }
+      : (dashboardOrTimeline || (appState && appState.dashboard) || {});
+
+    let series = dash.timeline || [];
+    const titleEl = $('chartTitle');
+    const subEl = $('chartSubtitle');
+
+    if (chartRange === '7d') {
+      series = dash.daily7 || [];
+      const sumBlocked = series.reduce((acc, d) => acc + (d.blocked || 0), 0);
+      const sumTotal = series.reduce((acc, d) => acc + (d.total || 0), 0);
+      const sumSaved = series.reduce((acc, d) => acc + (d.savedBytes || 0), 0);
+      if (titleEl) titleEl.textContent = 'Lưu lượng DNS (7 ngày)';
+      if (subEl) subEl.textContent = `${fmtNum(sumTotal)} truy vấn • ${fmtNum(sumBlocked)} chặn (~${fmtDataSize(sumSaved)})`;
+    } else if (chartRange === '30d') {
+      series = dash.daily30 || [];
+      const sumBlocked = series.reduce((acc, d) => acc + (d.blocked || 0), 0);
+      const sumTotal = series.reduce((acc, d) => acc + (d.total || 0), 0);
+      const sumSaved = series.reduce((acc, d) => acc + (d.savedBytes || 0), 0);
+      if (titleEl) titleEl.textContent = 'Lưu lượng DNS (30 ngày)';
+      if (subEl) subEl.textContent = `${fmtNum(sumTotal)} truy vấn • ${fmtNum(sumBlocked)} chặn (~${fmtDataSize(sumSaved)})`;
+    } else {
+      if (titleEl) titleEl.textContent = 'Lưu lượng DNS (20 phút)';
+      if (subEl) subEl.textContent = 'Cập nhật tự động theo từng phút';
+    }
 
     const dpr = window.devicePixelRatio || 1;
     canvas.width = Math.round(rect.width * dpr);
@@ -367,7 +483,7 @@
 
     const W = rect.width;
     const H = rect.height;
-    const padL = 36;
+    const padL = 40;
     const padR = 12;
     const padT = 14;
     const padB = 26;
@@ -376,7 +492,7 @@
 
     ctx.clearRect(0, 0, W, H);
 
-    const maxVal = Math.max(5, ...timeline.map((b) => (b.allowed || 0) + (b.blocked || 0)));
+    const maxVal = Math.max(5, ...series.map((b) => (b.allowed || 0) + (b.blocked || 0)));
 
     const isLight = currentTheme === 'light';
     const gridColor = isLight ? 'rgba(9, 9, 11, 0.08)' : 'rgba(255, 255, 255, 0.08)';
@@ -399,14 +515,17 @@
       ctx.moveTo(padL, y);
       ctx.lineTo(W - padR, y);
       ctx.stroke();
-      ctx.fillText(String(val), padL - 6, y + 4);
+      const labelStr = val >= 1000 ? `${(val / 1000).toFixed(val >= 10000 ? 0 : 1)}k` : String(val);
+      ctx.fillText(labelStr, padL - 6, y + 4);
     }
 
-    if (!timeline.length) return;
-    const slotW = plotW / timeline.length;
-    const barW = Math.max(6, Math.min(20, slotW * 0.58));
+    if (!series.length) return;
+    const slotW = plotW / series.length;
+    const maxBarW = chartRange === '7d' ? 36 : chartRange === '30d' ? 14 : 20;
+    const barW = Math.max(5, Math.min(maxBarW, slotW * 0.58));
+    const labelStep = chartRange === '7d' ? 1 : chartRange === '30d' ? 5 : 4;
 
-    timeline.forEach((bucket, idx) => {
+    series.forEach((bucket, idx) => {
       const x = padL + idx * slotW + (slotW - barW) / 2;
       const allowed = bucket.allowed || 0;
       const blocked = bucket.blocked || 0;
@@ -431,10 +550,13 @@
         ctx.fill();
       }
 
-      // X-axis labels every 4 buckets
-      if (idx % 4 === 0 || idx === timeline.length - 1) {
-        const d = new Date(bucket.ts);
-        const label = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+      // X-axis labels
+      if (idx % labelStep === 0 || idx === series.length - 1) {
+        let label = bucket.label || '';
+        if (!label && bucket.ts) {
+          const d = new Date(bucket.ts);
+          label = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+        }
         ctx.fillStyle = labelColor;
         ctx.textAlign = 'center';
         ctx.fillText(label, x + barW / 2, H - 7);
@@ -597,10 +719,17 @@
       whitelist: 'Whitelist riêng',
       'list-exception': 'Ngoại lệ bộ lọc',
       phishing: 'Cảnh báo lừa đảo / Mã độc',
+      'cname-cloak': 'Ngụy trang CNAME',
+      'canary-guard': 'Chống vượt DNS (Canary)',
+      'focus-mode': 'Chế độ Tập trung',
+      rewrite: 'Ánh xạ nội bộ',
       safesearch: 'Tìm kiếm an toàn (SafeSearch)',
       'schedule-bedtime': 'Đang trong lịch khóa mạng',
       'self-test': 'Kiểm tra điện thoại',
+      'local-probe': 'Kiểm tra kết nối cục bộ',
       cache: 'Bộ nhớ đệm',
+      'cache-optimistic': 'Cache tối ưu (< 1 ms)',
+      'cache-negative': 'Cache NXDOMAIN',
       'device-bypass': 'Thiết bị bỏ qua',
       paused: 'Đang tạm dừng',
       clean: 'Hợp lệ',
@@ -611,10 +740,16 @@
       .map((row) => {
         let badge = '<span class="pill pill-ok">Cho phép</span>';
         if (row.reason === 'phishing') badge = '<span class="pill pill-danger">⚠️ Lừa đảo</span>';
+        else if (row.reason === 'cname-cloak') badge = '<span class="pill pill-danger">CNAME Cloak</span>';
+        else if (row.reason === 'canary-guard') badge = '<span class="pill pill-warn">Canary Guard</span>';
+        else if (row.reason === 'focus-mode') badge = '<span class="pill pill-violet">Tập trung</span>';
         else if (row.reason === 'schedule-bedtime') badge = '<span class="pill pill-warn">Lịch khóa</span>';
+        else if (row.status === 'rewrite') badge = '<span class="pill pill-cyan">Nội bộ</span>';
         else if (row.status === 'safesearch') badge = '<span class="pill pill-cyan">SafeSearch</span>';
         else if (row.status === 'blocked') badge = '<span class="pill pill-danger">Đã chặn</span>';
-        else if (row.status === 'cached') badge = '<span class="pill pill-cyan">Cache</span>';
+        else if (row.status === 'cached') badge = row.reason === 'cache-optimistic'
+          ? '<span class="pill pill-cyan">Cache tối ưu</span>'
+          : '<span class="pill pill-cyan">Cache</span>';
         else if (row.status === 'bypassed') badge = '<span class="pill pill-warn">Bỏ qua</span>';
         else if (row.status === 'error') badge = '<span class="pill pill-warn">Lỗi DNS</span>';
 
@@ -705,6 +840,38 @@
           )
           .join('')
       : '<div class="muted small">Chưa có tên miền ngoại lệ nào.</div>';
+
+    // Local Custom DNS Rewrites
+    const rewrites = config.dnsRewrites || [];
+    const rwCount = $('rewritesCount');
+    if (rwCount) rwCount.textContent = `${rewrites.length} ánh xạ`;
+    const rwList = $('dnsRewritesList');
+    if (rwList) {
+      rwList.innerHTML = rewrites.length
+        ? rewrites
+            .map(
+              (r) => `
+              <div class="source-item">
+                <div class="source-info">
+                  <div class="source-title">
+                    <span class="mono">${escapeHtml(r.domain)}</span>
+                    <span class="muted">→</span>
+                    <span class="pill pill-cyan mono tabular">${escapeHtml(r.ip)}</span>
+                  </div>
+                  <div class="source-desc">${r.enabled !== false ? 'Đang hoạt động cho máy tính và toàn bộ thiết bị Wi-Fi' : 'Đang tạm tắt'}</div>
+                </div>
+                <div class="source-controls">
+                  <button class="btn btn-danger-ghost btn-xs" data-act="remove-rewrite" data-id="${escapeHtml(r.id)}">Xóa</button>
+                  <label class="switch">
+                    <input type="checkbox" data-act="toggle-rewrite" data-id="${escapeHtml(r.id)}" ${r.enabled !== false ? 'checked' : ''}>
+                    <span class="slider"></span>
+                  </label>
+                </div>
+              </div>`
+            )
+            .join('')
+        : '<div class="empty-state" style="padding: 24px 12px;">Chưa có ánh xạ tên miền nội bộ nào (vd: <code>router.home</code> → <code>192.168.1.1</code>).</div>';
+    }
   }
 
   // ---- Services & Family Controls View ----
@@ -882,6 +1049,10 @@
     $('chkTgNotifyPhish').checked = tg.notifyPhishing !== false;
     $('chkTgNotifyIp').checked = tg.notifyIpChange !== false;
     $('chkTgNotifyNewDev').checked = Boolean(tg.notifyNewDevice);
+    if ($('chkTgDailyDigest')) $('chkTgDailyDigest').checked = Boolean(tg.dailyDigestEnabled);
+    if (!tgDigestTimeDirty && $('inpTgDigestTime')) {
+      $('inpTgDigestTime').value = tg.dailyDigestTime || '21:00';
+    }
 
     // Pairing code countdown
     const pairBox = $('tgPairCodeBox');
@@ -968,6 +1139,9 @@
     $('chkAutoWinDns').checked = Boolean(cfg.autoSetWindowsDns);
     $('chkBlockIpv6').checked = Boolean(cfg.blockIpv6Leak);
     $('chkAutoFirewall').checked = Boolean(cfg.autoManageFirewall);
+    if ($('chkCnameCloak')) $('chkCnameCloak').checked = cfg.cnameCloakingEnabled !== false;
+    if ($('chkCanaryGuard')) $('chkCanaryGuard').checked = cfg.blockCanaryDomains !== false;
+    if ($('chkOptimisticCache')) $('chkOptimisticCache').checked = cfg.optimisticCacheEnabled !== false;
     $('chkAutoStartWin').checked = Boolean(state.autoStartEnabled);
     $('chkMinimizeTray').checked = Boolean(cfg.minimizeToTrayOnClose);
     $('chkSidebarCollapsed').checked = Boolean(cfg.sidebarCollapsed);
@@ -976,6 +1150,63 @@
     $('inpGithubToken').value = cfg.githubToken || '';
     $('inpDnsPort').value = cfg.dnsPort || 53;
     $('inpSetupPort').value = cfg.setupServerPort || 8530;
+  }
+
+  function renderDiagnosticsResult(result) {
+    lastDiagnostics = result;
+    const body = $('diagnosticsBody');
+    const useBtn = $('btnUseFastestDns');
+    if (!body || !result) return;
+
+    const checksHtml = (result.checks || [])
+      .map(
+        (c) => `
+        <div class="diag-check-item ${c.ok ? 'ok' : 'warn'}">
+          <div class="diag-check-meta">
+            <strong>${escapeHtml(c.label)}</strong>
+            <span class="muted small">${escapeHtml(c.detail)}</span>
+          </div>
+          <span class="pill ${c.ok ? 'pill-ok' : 'pill-warn'}">${c.ok ? 'Tốt ✓' : 'Cần chú ý'}</span>
+        </div>`
+      )
+      .join('');
+
+    const upstreams = result.upstreams || [];
+    const maxMs = Math.max(30, ...upstreams.filter((u) => u.ok).map((u) => u.latencyMs || 0));
+    const fastestId = result.fastestUpstream ? result.fastestUpstream.id : null;
+
+    const benchHtml = upstreams
+      .map((u) => {
+        const isFastest = u.ok && u.id === fastestId;
+        const pct = u.ok ? Math.max(8, Math.round((u.latencyMs / maxMs) * 100)) : 100;
+        const fillCls = !u.ok ? 'failed' : isFastest ? 'fastest' : '';
+        return `
+          <div class="diag-bench-row">
+            <div class="diag-bench-name">
+              <strong>${escapeHtml(u.name)}</strong>
+              ${isFastest ? '<span class="pill pill-ok">Nhanh nhất</span>' : ''}
+            </div>
+            <div class="diag-bar-track"><div class="diag-bar-fill ${fillCls}" style="width:${pct}%"></div></div>
+            <div class="diag-latency mono tabular ${u.ok ? '' : 'muted'}">${u.ok ? `${u.latencyMs} ms` : 'Lỗi'}</div>
+          </div>`;
+      })
+      .join('');
+
+    body.innerHTML = `
+      <div class="diag-checks-grid">${checksHtml}</div>
+      <div>
+        <div class="form-label" style="margin-bottom: 8px;">So sánh độ trễ DNS thượng nguồn (UDP)</div>
+        <div class="diag-bench-list">${benchHtml}</div>
+      </div>`;
+
+    if (useBtn) {
+      if (result.fastestUpstream) {
+        useBtn.textContent = `Dùng ${result.fastestUpstream.name} (${result.fastestUpstream.latencyMs} ms)`;
+        useBtn.classList.remove('hidden');
+      } else {
+        useBtn.classList.add('hidden');
+      }
+    }
   }
 
   function fmtBytes(bytes) {
@@ -1184,6 +1415,34 @@
       const s = await api.resumeTimedPause();
       renderAll(s);
       showToast('Đã bật lại bảo vệ DNS ngay lập tức.');
+    });
+
+    // Focus Mode (Pomodoro 1-click)
+    document.querySelectorAll('[data-focus-min]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const mins = Number(btn.dataset.focusMin) || 60;
+        const s = await api.startFocusMode(mins);
+        renderAll(s);
+        showToast(`🎯 Đã bật Chế độ Tập trung trong ${mins} phút!`);
+      });
+    });
+    $('btnStopFocus').addEventListener('click', async () => {
+      const s = await api.stopFocusMode();
+      renderAll(s);
+      showToast('Đã tắt Chế độ Tập trung.');
+    });
+
+    // Chart Range Selector (20 phút / 7 ngày / 30 ngày)
+    $('chartRangeTabs').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-range]');
+      if (!btn) return;
+      chartRange = btn.dataset.range || 'live';
+      document.querySelectorAll('#chartRangeTabs .seg-tab').forEach((b) => {
+        b.classList.toggle('active', b === btn);
+      });
+      if (appState && appState.dashboard) {
+        drawTrafficChart(appState.dashboard);
+      }
     });
 
     $('btnCopyNewIp').addEventListener('click', async () => {
@@ -1540,6 +1799,36 @@
       showToast(`Đã xóa "${btn.dataset.domain}" khỏi Whitelist.`);
     });
 
+    // Local Custom DNS Rewrites
+    const addRewrite = async () => {
+      const domInp = $('inputRewriteDomain');
+      const ipInp = $('inputRewriteIp');
+      try {
+        const res = await api.addDnsRewrite(domInp.value, ipInp.value);
+        domInp.value = '';
+        ipInp.value = '';
+        showToast(`Đã thêm ánh xạ ${res.entry.domain} → ${res.entry.ip}`);
+      } catch (err) {
+        showToast(err.message, 'err');
+      }
+    };
+    $('btnAddRewrite').addEventListener('click', addRewrite);
+    $('inputRewriteDomain').addEventListener('keydown', (e) => { if (e.key === 'Enter') addRewrite(); });
+    $('inputRewriteIp').addEventListener('keydown', (e) => { if (e.key === 'Enter') addRewrite(); });
+
+    $('dnsRewritesList').addEventListener('click', async (e) => {
+      const btn = e.target.closest('button[data-act="remove-rewrite"]');
+      if (!btn) return;
+      await api.removeDnsRewrite(btn.dataset.id);
+      showToast('Đã xóa ánh xạ tên miền nội bộ.');
+    });
+    $('dnsRewritesList').addEventListener('change', async (e) => {
+      const inp = e.target.closest('input[data-act="toggle-rewrite"]');
+      if (!inp) return;
+      await api.toggleDnsRewrite(inp.dataset.id, inp.checked);
+      showToast(inp.checked ? 'Đã bật ánh xạ nội bộ.' : 'Đã tạm tắt ánh xạ nội bộ.');
+    });
+
     // Telegram Remote Control events
     $('inpTgToken').addEventListener('input', () => { telegramTokenDirty = true; });
     $('btnToggleTgTokenVis').addEventListener('click', () => {
@@ -1650,6 +1939,31 @@
     tgNotifyToggle('chkTgNotifyPhish', 'notifyPhishing');
     tgNotifyToggle('chkTgNotifyIp', 'notifyIpChange');
     tgNotifyToggle('chkTgNotifyNewDev', 'notifyNewDevice');
+    tgNotifyToggle('chkTgDailyDigest', 'dailyDigestEnabled');
+
+    $('inpTgDigestTime').addEventListener('input', () => { tgDigestTimeDirty = true; });
+    $('btnTgSaveDigestTime').addEventListener('click', async () => {
+      const val = $('inpTgDigestTime').value || '21:00';
+      tgDigestTimeDirty = false;
+      try {
+        await api.saveTelegramConfig({ dailyDigestTime: val });
+        showToast(`Đã đặt giờ gửi báo cáo tổng kết hằng ngày lúc ${val}.`);
+      } catch (err) {
+        showToast(err.message, 'err');
+      }
+    });
+    $('btnTgSendDigestNow').addEventListener('click', async () => {
+      try {
+        const res = await api.sendTelegramDigestNow();
+        if (res && res.sent > 0) {
+          showToast(`Đã gửi báo cáo tổng kết tới ${res.sent} tài khoản Telegram!`);
+        } else {
+          showToast('Chưa có tài khoản Telegram nào hoặc Bot chưa bật.', 'err');
+        }
+      } catch (err) {
+        showToast(err.message, 'err');
+      }
+    });
 
     // Settings
     $('selUpstreamPreset').addEventListener('change', (e) => {
@@ -1695,9 +2009,36 @@
     instantToggle('chkAutoWinDns', 'autoSetWindowsDns');
     instantToggle('chkBlockIpv6', 'blockIpv6Leak');
     instantToggle('chkAutoFirewall', 'autoManageFirewall');
+    instantToggle('chkCnameCloak', 'cnameCloakingEnabled');
+    instantToggle('chkCanaryGuard', 'blockCanaryDomains');
+    instantToggle('chkOptimisticCache', 'optimisticCacheEnabled');
     instantToggle('chkMinimizeTray', 'minimizeToTrayOnClose');
     instantToggle('chkAutoUpdate', 'autoUpdateLists');
     instantToggle('chkAutoAppUpdate', 'autoCheckAppUpdates');
+
+    // 1-Click Diagnostics & Upstream Benchmark
+    $('btnRunDiagnostics').addEventListener('click', async () => {
+      const btn = $('btnRunDiagnostics');
+      btn.disabled = true;
+      btn.textContent = 'Đang kiểm tra & đo tốc độ...';
+      try {
+        const res = await api.runDiagnostics();
+        renderDiagnosticsResult(res);
+        showToast('Đã hoàn tất chẩn đoán mạng & đo độ trễ DNS!');
+      } catch (err) {
+        showToast(`Lỗi chẩn đoán: ${err.message}`, 'err');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Chạy chẩn đoán & Đo tốc độ';
+      }
+    });
+
+    $('btnUseFastestDns').addEventListener('click', async () => {
+      if (!lastDiagnostics || !lastDiagnostics.fastestUpstream) return;
+      const best = lastDiagnostics.fastestUpstream;
+      await api.updateSettings({ upstreamPreset: best.id });
+      showToast(`Đã chuyển máy chủ DNS sang ${best.name} (${best.latencyMs} ms)!`);
+    });
 
     // Auto-start with Windows (Task Scheduler - no UAC)
     $('chkAutoStartWin').addEventListener('change', async (e) => {
@@ -1799,7 +2140,7 @@
 
     window.addEventListener('resize', () => {
       if (activeView === 'dashboard' && appState) {
-        drawTrafficChart(appState.dashboard.timeline || []);
+        drawTrafficChart(appState.dashboard);
       }
     });
   }
@@ -1810,6 +2151,10 @@
 
     api.onStateUpdate((state) => {
       renderAll(state);
+    });
+
+    api.onStatsTick((tick) => {
+      applyStatsTick(tick);
     });
 
     api.onQueryBatch((batch) => {

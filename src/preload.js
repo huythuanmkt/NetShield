@@ -7,10 +7,12 @@ contextBridge.exposeInMainWorld('netshield', {
   getState: () => ipcRenderer.invoke('app:getState'),
   refreshNetwork: () => ipcRenderer.invoke('network:refresh'),
 
-  // Core toggles & timed pause
+  // Core toggles, timed pause & focus mode
   setProtection: (enabled) => ipcRenderer.invoke('dns:setProtection', enabled),
   pauseProtectionFor: (minutes) => ipcRenderer.invoke('dns:pauseFor', minutes),
   resumeTimedPause: () => ipcRenderer.invoke('dns:resumePause'),
+  startFocusMode: (minutes) => ipcRenderer.invoke('dns:startFocus', minutes),
+  stopFocusMode: () => ipcRenderer.invoke('dns:stopFocus'),
   setWifiShare: (enabled) => ipcRenderer.invoke('dns:setWifiShare', enabled),
   restartDnsServer: () => ipcRenderer.invoke('dns:restart'),
 
@@ -56,6 +58,12 @@ contextBridge.exposeInMainWorld('netshield', {
   updateBlocklistSource: (id) => ipcRenderer.invoke('filter:updateSource', id),
   updateAllBlocklists: () => ipcRenderer.invoke('filter:updateAll'),
 
+  // Local DNS Rewrites & Diagnostics
+  addDnsRewrite: (domain, ip) => ipcRenderer.invoke('rewrites:add', domain, ip),
+  toggleDnsRewrite: (id, enabled) => ipcRenderer.invoke('rewrites:toggle', id, enabled),
+  removeDnsRewrite: (id) => ipcRenderer.invoke('rewrites:remove', id),
+  runDiagnostics: () => ipcRenderer.invoke('diagnostics:run'),
+
   // Settings
   updateSettings: (patch) => ipcRenderer.invoke('settings:update', patch),
 
@@ -77,12 +85,18 @@ contextBridge.exposeInMainWorld('netshield', {
   addTelegramUser: (chatId, name) => ipcRenderer.invoke('telegram:addUser', chatId, name),
   removeTelegramUser: (chatId) => ipcRenderer.invoke('telegram:removeUser', chatId),
   sendTelegramTest: () => ipcRenderer.invoke('telegram:sendTest'),
+  sendTelegramDigestNow: () => ipcRenderer.invoke('telegram:sendDigestNow'),
 
   // Real-time event subscriptions
   onStateUpdate: (cb) => {
     const handler = (_e, data) => cb(data);
     ipcRenderer.on('app:stateUpdate', handler);
     return () => ipcRenderer.removeListener('app:stateUpdate', handler);
+  },
+  onStatsTick: (cb) => {
+    const handler = (_e, data) => cb(data);
+    ipcRenderer.on('app:statsTick', handler);
+    return () => ipcRenderer.removeListener('app:statsTick', handler);
   },
   onQueryBatch: (cb) => {
     const handler = (_e, batch) => cb(batch);

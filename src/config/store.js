@@ -26,12 +26,17 @@ const DEFAULT_CONFIG = {
   customDohUrl: 'https://1.1.1.1/dns-query',
   blockResponseMode: 'null', // 'null' (0.0.0.0 / ::) | 'nxdomain'
   blockIpv6Leak: true,
+  cnameCloakingEnabled: true,
+  blockCanaryDomains: true,
+  optimisticCacheEnabled: true,
   globalBlockedServices: ['phishing'],
+  focusServices: ['tiktok', 'facebook', 'instagram', 'youtube', 'shopping', 'gaming'],
   safeSearchEnabled: false,
   phishingAlertsEnabled: true,
   lastKnownLanIp: null,
   customBlacklist: [],
   customWhitelist: [],
+  dnsRewrites: [], // [{ id, domain: 'router.home', ip: '192.168.1.1', enabled: true }]
   blocklistSources: DEFAULT_BLOCKLIST_SOURCES.map((s) => ({ ...s })),
   deviceAliases: {}, // { '192.168.1.42': 'iPhone của tôi' }
   deviceRules: {}, // { '192.168.1.42': { blockedServices: [], safeSearch: false, schedule: {...} } }
@@ -43,7 +48,11 @@ const DEFAULT_CONFIG = {
     notifyPhishing: true,
     notifyIpChange: true,
     notifyNewDevice: false,
+    dailyDigestEnabled: false,
+    dailyDigestTime: '21:00',
+    lastDigestDate: null,
   },
+  dailyStats: {}, // { '2026-12-25': { total: 0, blocked: 0, allowed: 0 } }
   lifetimeStats: {
     totalQueries: 0,
     blockedQueries: 0,
@@ -98,6 +107,11 @@ class ConfigStore {
       globalBlockedServices: Array.isArray(loaded.globalBlockedServices)
         ? loaded.globalBlockedServices
         : [...DEFAULT_CONFIG.globalBlockedServices],
+      focusServices: Array.isArray(loaded.focusServices)
+        ? loaded.focusServices
+        : [...DEFAULT_CONFIG.focusServices],
+      dnsRewrites: Array.isArray(loaded.dnsRewrites) ? loaded.dnsRewrites : [],
+      dailyStats: loaded.dailyStats && typeof loaded.dailyStats === 'object' ? { ...loaded.dailyStats } : {},
       customBlacklist: Array.isArray(loaded.customBlacklist) ? loaded.customBlacklist : [],
       customWhitelist: Array.isArray(loaded.customWhitelist) ? loaded.customWhitelist : [],
       bypassedDevices: Array.isArray(loaded.bypassedDevices) ? loaded.bypassedDevices : [],
@@ -229,7 +243,12 @@ class ConfigStore {
         customDohUrl: s.customDohUrl,
         blockResponseMode: s.blockResponseMode,
         blockIpv6Leak: s.blockIpv6Leak,
+        cnameCloakingEnabled: s.cnameCloakingEnabled !== false,
+        blockCanaryDomains: s.blockCanaryDomains !== false,
+        optimisticCacheEnabled: s.optimisticCacheEnabled !== false,
         globalBlockedServices: [...(s.globalBlockedServices || [])],
+        focusServices: [...(s.focusServices || DEFAULT_CONFIG.focusServices)],
+        dnsRewrites: JSON.parse(JSON.stringify(s.dnsRewrites || [])),
         safeSearchEnabled: Boolean(s.safeSearchEnabled),
         phishingAlertsEnabled: s.phishingAlertsEnabled !== false,
         customBlacklist: [...(s.customBlacklist || [])],
@@ -261,6 +280,7 @@ class ConfigStore {
       'sidebarCollapsed',
       'autoSetWindowsDns', 'autoManageFirewall', 'minimizeToTrayOnClose',
       'autoUpdateLists', 'autoCheckAppUpdates', 'blockIpv6Leak',
+      'cnameCloakingEnabled', 'blockCanaryDomains', 'optimisticCacheEnabled',
       'safeSearchEnabled', 'phishingAlertsEnabled',
     ];
     for (const k of boolKeys) {
@@ -283,6 +303,14 @@ class ConfigStore {
     }
     if (Array.isArray(incoming.globalBlockedServices)) {
       patch.globalBlockedServices = incoming.globalBlockedServices.filter((x) => typeof x === 'string');
+    }
+    if (Array.isArray(incoming.focusServices)) {
+      patch.focusServices = incoming.focusServices.filter((x) => typeof x === 'string');
+    }
+    if (Array.isArray(incoming.dnsRewrites)) {
+      patch.dnsRewrites = incoming.dnsRewrites.filter(
+        (r) => r && typeof r.domain === 'string' && typeof r.ip === 'string'
+      );
     }
     if (Array.isArray(incoming.customBlacklist)) {
       patch.customBlacklist = incoming.customBlacklist.filter((x) => typeof x === 'string');

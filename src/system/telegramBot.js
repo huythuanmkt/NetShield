@@ -58,6 +58,9 @@ class TelegramController extends EventEmitter {
       notifyPhishing: t.notifyPhishing !== false,
       notifyIpChange: t.notifyIpChange !== false,
       notifyNewDevice: Boolean(t.notifyNewDevice),
+      dailyDigestEnabled: Boolean(t.dailyDigestEnabled),
+      dailyDigestTime: String(t.dailyDigestTime || '21:00'),
+      lastDigestDate: t.lastDigestDate || null,
     };
   }
 
@@ -104,6 +107,8 @@ class TelegramController extends EventEmitter {
       notifyPhishing: cfg.notifyPhishing,
       notifyIpChange: cfg.notifyIpChange,
       notifyNewDevice: cfg.notifyNewDevice,
+      dailyDigestEnabled: cfg.dailyDigestEnabled,
+      dailyDigestTime: cfg.dailyDigestTime,
       pairingCode: pairingValid,
       activityLog: this.activityLog.slice(0, 40),
     };
@@ -225,6 +230,7 @@ class TelegramController extends EventEmitter {
           { command: 'off', description: 'Tắt chặn quảng cáo DNS' },
           { command: 'pause', description: 'Tạm dừng lọc (5 / 15 / 30 phút)' },
           { command: 'resume', description: 'Tiếp tục bảo vệ ngay' },
+          { command: 'focus', description: 'Chế độ Tập trung (30 / 60 / 120 phút hoặc off)' },
           { command: 'wifi', description: 'Bật/tắt chia sẻ bộ lọc qua Wi-Fi' },
           { command: 'services', description: 'Bật/tắt chặn dịch vụ (TikTok, 18+, TV...)' },
           { command: 'devices', description: 'Quản lý danh sách thiết bị' },
@@ -233,6 +239,7 @@ class TelegramController extends EventEmitter {
           { command: 'test', description: 'Kiểm tra tên miền (/test domain)' },
           { command: 'logs', description: 'Xem nhật ký truy vấn gần nhất' },
           { command: 'stats', description: 'Xem thống kê & Top quảng cáo bị chặn' },
+          { command: 'report', description: 'Báo cáo tổng kết 7 ngày & dữ liệu tiết kiệm' },
           { command: 'update', description: 'Cập nhật toàn bộ danh sách chặn' },
           { command: 'flush', description: 'Xóa bộ nhớ đệm DNS' },
           { command: 'help', description: 'Hướng dẫn tất cả câu lệnh' },
@@ -461,6 +468,62 @@ class TelegramController extends EventEmitter {
     await this.broadcastToAllowed(msg, markup);
   }
 
+  _fmtSavedBytes(bytes) {
+    const b = Number(bytes || 0);
+    if (b >= 1024 * 1024 * 1024) return `${(b / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+    if (b >= 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(1)} MB`;
+    if (b >= 1024) return `${(b / 1024).toFixed(0)} KB`;
+    return `${b} B`;
+  }
+
+  _buildReportView(snap) {
+    const dash = snap.dashboard;
+    const days = dash.daily7 || [];
+    const total7 = days.reduce((s, d) => s + (d.total || 0), 0);
+    const blocked7 = days.reduce((s, d) => s + (d.blocked || 0), 0);
+    const saved7 = days.reduce((s, d) => s + (d.savedBytes || 0), 0);
+    const rate7 = total7 > 0 ? ((blocked7 / total7) * 100).toFixed(1) : '0.0';
+    const today = days[days.length - 1] || { total: 0, blocked: 0, savedBytes: 0 };
+
+    const dayLines = days.map((d) => {
+      const r = d.total > 0 ? Math.round((d.blocked / d.total) * 100) : 0;
+      return `• <code>${d.label}</code>: <b>${fmtNum(d.blocked)}</b> chặn / ${fmtNum(d.total)} (${r}%)`;
+    });
+
+    const text =
+      `📈 <b>Báo cáo NetShield DNS (7 ngày gần nhất)</b>\n\n` +
+      `• Hôm nay: <b>${fmtNum(today.blocked)}</b> quảng cáo bị chặn (~<b>${this._fmtSavedBytes(today.savedBytes)}</b> tiết kiệm)\n` +
+      `• Tổng 7 ngày: <b>${fmtNum(blocked7)}</b> / ${fmtNum(total7)} truy vấn (<b>${rate7}%</b>)\n` +
+      `• Băng thông ước tính tiết kiệm (7 ngày): <b>~${this._fmtSavedBytes(saved7)}</b>\n\n` +
+      `<b>Chi tiết theo ngày:</b>\n${dayLines.join('\n')}`;
+
+    return {
+      text,
+      markup: {
+        inline_keyboard: [
+          [
+            { text: '📊 Thống kê phiên', callback_data: 'view:stats' },
+            { text: '⬅️ Menu chính', callback_data: 'view:menu' },
+          ],
+        ],
+      },
+    };
+  }
+
+  async sendDailyDigest(snap) {
+    const cfg = this._getConfig();
+    if (!cfg.enabled || cfg.allowedUsers.length === 0) return { sent: 0 };
+    const { text, markup } = this._buildReportView(snap);
+    const res = await this.broadcastToAllowed(`🌙 <b>Báo cáo tổng kết cuối ngày</b>\n\n${text}`, markup);
+    this._logActivity({
+      type: 'notify',
+      from: 'Hệ thống',
+      command: 'Báo cáo cuối ngày',
+      result: `Đã gửi tới ${res.sent} tài khoản`,
+    });
+    return res;
+  }
+
   // ---- View Builders for Interactive Telegram Keyboards ----
 
   _buildMainMenuView(snap) {
@@ -468,6 +531,7 @@ class TelegramController extends EventEmitter {
     const dash = snap.dashboard;
     const running = Boolean(dash.status.running);
     const timedPaused = Boolean(snap.pausedUntil && snap.pausedUntil > Date.now());
+    const focusActive = Boolean(snap.focusUntil && snap.focusUntil > Date.now());
     const protOn = Boolean(cfg.protectionEnabled) && running && !timedPaused;
     const wifiOn = Boolean(cfg.wifiShareEnabled) && running;
     const lanIp = (snap.network && snap.network.primaryIp) || '127.0.0.1';
@@ -488,6 +552,7 @@ class TelegramController extends EventEmitter {
     const text =
       `🛡️ <b>NetShield DNS — Điều khiển từ xa</b>\n\n` +
       `• Trạng thái: <b>${statusLine}</b>\n` +
+      (focusActive ? `• Tập trung (Focus): <b>🎯 Đang bật (còn ${fmtCountdown(snap.focusUntil - Date.now())})</b>\n` : '') +
       `• Chia sẻ Wi-Fi: <b>${wifiOn ? `Đang bật (${lanIp})` : 'Đang tắt'}</b>\n` +
       `• Phiên hiện tại: <b>${fmtNum(blocked)}</b> / ${fmtNum(total)} truy vấn bị chặn (<b>${rate}%</b>)\n` +
       `• Thiết bị: <b>${devicesCount}</b> • Luật lọc: <b>${fmtNum(dash.filterSummary.totalBlockedRules)}</b>`;
@@ -502,6 +567,14 @@ class TelegramController extends EventEmitter {
       ? { text: '📶 Tắt Wi-Fi Share', callback_data: 'act:wifi_off' }
       : { text: '📶 Bật Wi-Fi Share', callback_data: 'act:wifi_on' };
 
+    const focusRow = focusActive
+      ? [{ text: `⏹️ Tắt chế độ Tập trung (còn ${fmtCountdown(snap.focusUntil - Date.now())})`, callback_data: 'act:focus_off' }]
+      : [
+          { text: '🎯 Tập trung 30p', callback_data: 'act:focus:30' },
+          { text: '🎯 60p', callback_data: 'act:focus:60' },
+          { text: '🎯 120p', callback_data: 'act:focus:120' },
+        ];
+
     const markup = {
       inline_keyboard: [
         [protBtn, wifiBtn],
@@ -510,19 +583,23 @@ class TelegramController extends EventEmitter {
           { text: '⏸️ 15p', callback_data: 'act:pause:15' },
           { text: '⏸️ 30p', callback_data: 'act:pause:30' },
         ],
+        focusRow,
         [
           { text: '🧩 Chặn dịch vụ', callback_data: 'view:services' },
           { text: '📱 Thiết bị', callback_data: 'view:devices' },
         ],
         [
           { text: '📊 Thống kê', callback_data: 'view:stats' },
-          { text: '📋 Nhật ký', callback_data: 'view:logs' },
+          { text: '📈 Báo cáo 7 ngày', callback_data: 'view:report' },
         ],
         [
+          { text: '📋 Nhật ký', callback_data: 'view:logs' },
           { text: '🔄 Cập nhật bộ lọc', callback_data: 'act:update_lists' },
-          { text: '🧹 Xóa Cache', callback_data: 'act:flush' },
         ],
-        [{ text: '↻ Làm mới bảng điều khiển', callback_data: 'view:menu' }],
+        [
+          { text: '🧹 Xóa Cache', callback_data: 'act:flush' },
+          { text: '↻ Làm mới', callback_data: 'view:menu' },
+        ],
       ],
     };
 
@@ -731,6 +808,7 @@ class TelegramController extends EventEmitter {
       `• /on | /off — Bật hoặc tắt chặn quảng cáo DNS\n` +
       `• /pause [5|15|30] — Tạm dừng lọc có hẹn giờ (mặc định 15p)\n` +
       `• /resume — Hủy tạm dừng, bật bảo vệ lại ngay\n` +
+      `• /focus [30|60|120|off] — Chế độ Tập trung (chặn MXH, YouTube, Game)\n` +
       `• /wifi [on|off] — Xem IP Wi-Fi hoặc Bật/Tắt chia sẻ Wi-Fi\n` +
       `• /services — Bật/tắt chặn dịch vụ (TikTok, Facebook, 18+, Smart TV...)\n` +
       `• /service &lt;tên&gt; &lt;on|off&gt; — Bật/tắt nhanh dịch vụ (vd: <code>/service tiktok on</code>)\n` +
@@ -740,6 +818,7 @@ class TelegramController extends EventEmitter {
       `• /test &lt;domain&gt; — Kiểm tra tên miền có bị chặn không\n` +
       `• /logs [blocked] — Xem 12 truy vấn DNS mới nhất\n` +
       `• /stats — Thống kê chi tiết &amp; Top quảng cáo bị chặn\n` +
+      `• /report — Báo cáo 7 ngày &amp; ước tính dữ liệu tiết kiệm\n` +
       `• /update — Cập nhật toàn bộ danh sách chặn từ Internet\n` +
       `• /flush — Xóa bộ nhớ đệm DNS`
     );
@@ -877,6 +956,29 @@ class TelegramController extends EventEmitter {
           const { text, markup } = this._buildMainMenuView(snap);
           await this.sendMessage(chatId, `▶️ <b>Đã tiếp tục bảo vệ DNS ngay lập tức!</b>\n\n${text}`, markup);
           logResult = 'Đã bật lại bảo vệ';
+          break;
+        }
+        case '/focus': {
+          const arg = (args[0] || '').toLowerCase();
+          if (arg === 'off' || arg === 'stop') {
+            const snap = await this.actions.stopFocus();
+            const { text, markup } = this._buildMainMenuView(snap);
+            await this.sendMessage(chatId, `⏹️ <b>Đã tắt chế độ Tập trung (Focus Mode).</b>\n\n${text}`, markup);
+            logResult = 'Tắt Focus Mode';
+          } else {
+            const mins = Math.max(5, Math.min(480, parseInt(arg, 10) || 60));
+            const snap = await this.actions.startFocus(mins);
+            const { text, markup } = this._buildMainMenuView(snap);
+            await this.sendMessage(chatId, `🎯 <b>Đã bật chế độ Tập trung trong ${mins} phút!</b>\nĐã tạm chặn MXH, YouTube, mua sắm và game.\n\n${text}`, markup);
+            logResult = `Bật Focus ${mins}p`;
+          }
+          break;
+        }
+        case '/report': {
+          const snap = await this.actions.getSnapshot();
+          const { text, markup } = this._buildReportView(snap);
+          await this.sendMessage(chatId, text, markup);
+          logResult = 'Xem báo cáo 7 ngày';
           break;
         }
         case '/wifi': {
@@ -1080,6 +1182,9 @@ class TelegramController extends EventEmitter {
       } else if (data === 'view:stats') {
         const snap = await this.actions.getSnapshot();
         view = this._buildStatsView(snap);
+      } else if (data === 'view:report') {
+        const snap = await this.actions.getSnapshot();
+        view = this._buildReportView(snap);
       } else if (data === 'view:logs' || data === 'view:logs:all' || data === 'view:logs:blocked') {
         const mode = data.endsWith(':blocked') ? 'blocked' : 'all';
         const logs = await this.actions.getLogs(mode);
@@ -1101,6 +1206,15 @@ class TelegramController extends EventEmitter {
         const snap = await this.actions.pauseFor(mins);
         view = this._buildMainMenuView(snap);
         toast = `⏸️ Tạm dừng ${mins} phút`;
+      } else if (data.startsWith('act:focus:')) {
+        const mins = Number(data.split(':')[2]) || 60;
+        const snap = await this.actions.startFocus(mins);
+        view = this._buildMainMenuView(snap);
+        toast = `🎯 Tập trung ${mins} phút`;
+      } else if (data === 'act:focus_off') {
+        const snap = await this.actions.stopFocus();
+        view = this._buildMainMenuView(snap);
+        toast = '⏹️ Đã tắt chế độ Tập trung';
       } else if (data === 'act:wifi_on' || data === 'act:wifi_off') {
         const want = data === 'act:wifi_on';
         const snap = await this.actions.setWifiShare(want);

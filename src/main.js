@@ -1,13 +1,14 @@
 'use strict';
 
 const fs = require('fs');
+const net = require('net');
 const path = require('path');
 const { spawn } = require('child_process');
 const { app, BrowserWindow, Tray, Menu, ipcMain, clipboard, nativeImage, shell, dialog } = require('electron');
 const QRCode = require('qrcode');
 
 const { ConfigStore } = require('./config/store');
-const { FilterEngine } = require('./dns/filterEngine');
+const { FilterEngine, normalizeDomain } = require('./dns/filterEngine');
 const { DnsServer } = require('./dns/dnsServer');
 const { UPSTREAM_PRESETS } = require('./dns/blocklistSources');
 const { getPublicServiceCatalog } = require('./dns/serviceCatalog');
@@ -16,6 +17,7 @@ const { generateAllIcons } = require('./system/iconGenerator');
 const { AppUpdater } = require('./system/updater');
 const { VendorLookup } = require('./system/vendorLookup');
 const { TelegramController } = require('./system/telegramBot');
+const { runFullDiagnostics } = require('./system/diagnostics');
 const winStartup = require('./system/windowsStartup');
 const winNet = require('./system/windowsNetwork');
 const pkg = require('../package.json');
@@ -41,9 +43,12 @@ let qrDataUrlCache = { url: null, dataUrl: null };
 let pendingQueryBatch = [];
 let queryFlushTimer = null;
 let statsPushTimer = null;
+let trayRefreshTimer = null;
 let autoUpdateTimer = null;
 let appUpdateCheckTimer = null;
 let pauseResumeTimer = null;
+let focusExpireTimer = null;
+let dailyDigestTimer = null;
 let ipWatchTimer = null;
 let autoStartEnabled = false;
 let ipChangeAlert = null;
@@ -175,7 +180,9 @@ function updateTray() {
   const cfg = store.getAll();
   const running = Boolean(dnsServer && dnsServer.running);
   const timedPaused = Boolean(dnsServer && dnsServer.isTimedPaused());
+  const focusActive = Boolean(dnsServer && dnsServer.isFocusActive());
   const pauseRemaining = timedPaused ? Math.max(0, dnsServer.pausedUntil - Date.now()) : 0;
+  const focusRemaining = focusActive ? Math.max(0, dnsServer.focusUntil - Date.now()) : 0;
   const blocked = dnsServer ? dnsServer.sessionStats.blockedQueries : 0;
   const lanIp = (networkInfo && networkInfo.primaryIp) || '127.0.0.1';
 
@@ -186,9 +193,11 @@ function updateTray() {
     ? 'Máy chủ DNS chưa chạy'
     : timedPaused
       ? `Tạm dừng (còn ${formatCountdown(pauseRemaining)})`
-      : cfg.protectionEnabled
-        ? (cfg.wifiShareEnabled ? `Đang bảo vệ PC + Wi-Fi (${lanIp})` : 'Đang bảo vệ máy tính này')
-        : 'Đang tạm dừng bộ lọc';
+      : focusActive
+        ? `Chế độ Tập trung (còn ${formatCountdown(focusRemaining)})`
+        : cfg.protectionEnabled
+          ? (cfg.wifiShareEnabled ? `Đang bảo vệ PC + Wi-Fi (${lanIp})` : 'Đang bảo vệ máy tính này')
+          : 'Đang tạm dừng bộ lọc';
 
   tray.setToolTip(`NetShield DNS • ${statusText} • Đã chặn ${blocked.toLocaleString('vi-VN')}`);
 
@@ -210,6 +219,24 @@ function updateTray() {
         },
       ];
 
+  const focusMenuItems = focusActive
+    ? [
+        {
+          label: `⏹️ Tắt chế độ Tập trung (còn ${formatCountdown(focusRemaining)})`,
+          click: () => stopFocusMode(false).catch(() => {}),
+        },
+      ]
+    : [
+        {
+          label: 'Chế độ Tập trung (Focus)',
+          submenu: [
+            { label: 'Tập trung 30 phút', click: () => startFocusMode(30).catch(() => {}) },
+            { label: 'Tập trung 60 phút', click: () => startFocusMode(60).catch(() => {}) },
+            { label: 'Tập trung 120 phút', click: () => startFocusMode(120).catch(() => {}) },
+          ],
+        },
+      ];
+
   const menu = Menu.buildFromTemplate([
     { label: `🛡️ ${statusText}`, enabled: false },
     { type: 'separator' },
@@ -219,6 +246,7 @@ function updateTray() {
       click: () => handleToggleProtection(!(cfg.protectionEnabled && !timedPaused)).catch(() => {}),
     },
     ...pauseMenuItems,
+    ...focusMenuItems,
     {
       label: cfg.wifiShareEnabled ? 'Tắt chia sẻ bộ lọc qua Wi-Fi' : 'Bật chia sẻ bộ lọc qua Wi-Fi',
       click: () => handleToggleWifiShare(!cfg.wifiShareEnabled).catch(() => {}),
@@ -278,6 +306,7 @@ async function buildFullState() {
   const qrDataUrl = await generateSetupQr(setupUrl);
 
   const timedPaused = Boolean(dnsServer && dnsServer.isTimedPaused());
+  const focusActive = Boolean(dnsServer && dnsServer.isFocusActive());
   return {
     config: cfg,
     upstreamPresets: UPSTREAM_PRESETS,
@@ -287,6 +316,7 @@ async function buildFullState() {
     systemDnsApplied,
     autoStartEnabled,
     pausedUntil: timedPaused ? dnsServer.pausedUntil : null,
+    focusUntil: focusActive ? dnsServer.focusUntil : null,
     ipChangeAlert,
     securityAlerts: securityAlerts.slice(0, 10),
     hasPendingDnsBackup: Boolean(store.readDnsBackup()),
@@ -368,6 +398,45 @@ async function resumeFromTimedPause(isAuto = false) {
       tray.displayBalloon({
         title: 'NetShield DNS đã tự động bật lại',
         content: 'Hết thời gian tạm dừng. Hệ thống đã tiếp tục chặn quảng cáo.',
+        iconType: 'info',
+      });
+    } catch {
+      // ignore
+    }
+  }
+  await broadcastState();
+  return buildFullState();
+}
+
+async function startFocusMode(minutes) {
+  const mins = Math.max(5, Math.min(480, Number(minutes) || 60));
+  if (focusExpireTimer) {
+    clearTimeout(focusExpireTimer);
+    focusExpireTimer = null;
+  }
+  const until = Date.now() + mins * 60000;
+  dnsServer.setFocusUntil(until);
+  dnsServer.cache.clear();
+  focusExpireTimer = setTimeout(() => {
+    stopFocusMode(true).catch(() => {});
+  }, mins * 60000 + 250);
+
+  await broadcastState();
+  return buildFullState();
+}
+
+async function stopFocusMode(isAuto = false) {
+  if (focusExpireTimer) {
+    clearTimeout(focusExpireTimer);
+    focusExpireTimer = null;
+  }
+  dnsServer.setFocusUntil(null);
+  dnsServer.cache.clear();
+  if (isAuto && tray && !tray.isDestroyed() && process.platform === 'win32') {
+    try {
+      tray.displayBalloon({
+        title: 'Đã hoàn thành phiên Tập trung!',
+        content: 'NetShield đã mở lại mạng xã hội và các dịch vụ giải trí.',
         iconType: 'info',
       });
     } catch {
@@ -525,9 +594,12 @@ async function quitAndCleanup() {
 
   if (queryFlushTimer) clearInterval(queryFlushTimer);
   if (statsPushTimer) clearInterval(statsPushTimer);
+  if (trayRefreshTimer) clearInterval(trayRefreshTimer);
   if (autoUpdateTimer) clearInterval(autoUpdateTimer);
   if (appUpdateCheckTimer) clearInterval(appUpdateCheckTimer);
   if (pauseResumeTimer) clearTimeout(pauseResumeTimer);
+  if (focusExpireTimer) clearTimeout(focusExpireTimer);
+  if (dailyDigestTimer) clearInterval(dailyDigestTimer);
   if (ipWatchTimer) clearInterval(ipWatchTimer);
 
   try {
@@ -607,6 +679,8 @@ function registerIpcHandlers() {
   ipcMain.handle('dns:setProtection', async (_e, enabled) => handleToggleProtection(enabled));
   ipcMain.handle('dns:pauseFor', async (_e, minutes) => pauseProtectionFor(minutes));
   ipcMain.handle('dns:resumePause', async () => resumeFromTimedPause(false));
+  ipcMain.handle('dns:startFocus', async (_e, minutes) => startFocusMode(minutes));
+  ipcMain.handle('dns:stopFocus', async () => stopFocusMode(false));
   ipcMain.handle('dns:setWifiShare', async (_e, enabled) => handleToggleWifiShare(enabled));
 
   ipcMain.handle('dns:restart', async () => {
@@ -796,7 +870,7 @@ function registerIpcHandlers() {
     const raw = fs.readFileSync(filePaths[0], 'utf8');
     const parsed = JSON.parse(raw);
     const updatedCfg = store.importBackup(parsed);
-    filterEngine.loadAll();
+    await filterEngine.loadAllAsync();
     dnsServer.cache.clear();
     applyWindowTheme(updatedCfg.theme);
     await broadcastState();
@@ -838,7 +912,7 @@ function registerIpcHandlers() {
       s.id === id ? { ...s, enabled: Boolean(enabled) } : s
     );
     store.update({ blocklistSources: sources });
-    filterEngine.loadAll();
+    await filterEngine.loadAllAsync();
     dnsServer.cache.clear();
     await broadcastState();
     return { ok: true };
@@ -893,10 +967,50 @@ function registerIpcHandlers() {
     } catch {
       // ignore
     }
-    filterEngine.loadAll();
+    await filterEngine.loadAllAsync();
     dnsServer.cache.clear();
     await broadcastState();
     return { ok: true };
+  });
+
+  // Local Custom DNS Rewrites
+  ipcMain.handle('rewrites:add', async (_e, rawDomain, rawIp) => {
+    const domain = normalizeDomain(rawDomain);
+    if (!domain) throw new Error('Tên miền nội bộ không hợp lệ (vd: router.home, nas.local).');
+    const ip = String(rawIp || '').trim();
+    if (!net.isIP(ip)) throw new Error('Địa chỉ IP đích không hợp lệ (vd: 192.168.1.1).');
+
+    const list = (store.get('dnsRewrites') || []).filter((r) => r.domain !== domain);
+    const entry = { id: `rw-${Date.now()}`, domain, ip, enabled: true };
+    list.push(entry);
+    store.update({ dnsRewrites: list });
+    dnsServer.cache.clear();
+    await broadcastState();
+    return { ok: true, entry };
+  });
+
+  ipcMain.handle('rewrites:toggle', async (_e, id, enabled) => {
+    const list = (store.get('dnsRewrites') || []).map((r) =>
+      r.id === id ? { ...r, enabled: Boolean(enabled) } : r
+    );
+    store.update({ dnsRewrites: list });
+    dnsServer.cache.clear();
+    await broadcastState();
+    return { ok: true };
+  });
+
+  ipcMain.handle('rewrites:remove', async (_e, id) => {
+    const list = (store.get('dnsRewrites') || []).filter((r) => r.id !== id);
+    store.update({ dnsRewrites: list });
+    dnsServer.cache.clear();
+    await broadcastState();
+    return { ok: true };
+  });
+
+  // Network Health Check & Upstream Speed Benchmark
+  ipcMain.handle('diagnostics:run', async () => {
+    networkInfo = await winNet.getNetworkInfo();
+    return runFullDiagnostics({ dnsServer, networkInfo, systemDnsApplied });
   });
 
   ipcMain.handle('filter:updateSource', async (_e, id) => {
@@ -1031,6 +1145,7 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('telegram:sendTest', async () => telegramBot.sendTestNotification());
+  ipcMain.handle('telegram:sendDigestNow', async () => telegramBot.sendDailyDigest(await buildFullState()));
 }
 
 async function bootstrap() {
@@ -1039,7 +1154,7 @@ async function bootstrap() {
   const dataDir = path.join(app.getPath('userData'), 'netshield-data');
   store = new ConfigStore(dataDir);
   filterEngine = new FilterEngine(store);
-  filterEngine.loadAll();
+  await filterEngine.loadAllAsync();
 
   const fastIps = winNet.getFastLocalLanIps();
   networkInfo = {
@@ -1064,6 +1179,10 @@ async function bootstrap() {
 
   dnsServer.on('pause-expired', () => {
     resumeFromTimedPause(true).catch(() => {});
+  });
+
+  dnsServer.on('focus-expired', () => {
+    stopFocusMode(true).catch(() => {});
   });
 
   dnsServer.on('phishing-alert', (alert) => {
@@ -1117,6 +1236,8 @@ async function bootstrap() {
       setProtection: (enabled) => handleToggleProtection(enabled),
       pauseFor: (mins) => pauseProtectionFor(mins),
       resumePause: () => resumeFromTimedPause(false),
+      startFocus: (mins) => startFocusMode(mins),
+      stopFocus: () => stopFocusMode(false),
       setWifiShare: (enabled) => handleToggleWifiShare(enabled),
       toggleService: async (serviceId, enabled) => {
         const set = new Set(store.get('globalBlockedServices') || []);
@@ -1280,12 +1401,42 @@ async function bootstrap() {
     }
   }, 300);
 
+  // Lightweight Delta IPC: push only compact stats tick while window is visible (0% UI overhead in tray!)
   statsPushTimer = setInterval(() => {
-    updateTray();
-    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
-      broadcastState().catch(() => {});
+    if (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible()) return;
+    try {
+      const timedPaused = Boolean(dnsServer && dnsServer.isTimedPaused());
+      const focusActive = Boolean(dnsServer && dnsServer.isFocusActive());
+      mainWindow.webContents.send('app:statsTick', {
+        dashboard: dnsServer.getDashboardData(),
+        pausedUntil: timedPaused ? dnsServer.pausedUntil : null,
+        focusUntil: focusActive ? dnsServer.focusUntil : null,
+      });
+    } catch {
+      // ignore
     }
   }, 2000);
+
+  // Refresh tray tooltip gently every 10s
+  trayRefreshTimer = setInterval(() => {
+    updateTray();
+  }, 10000);
+
+  // Check Telegram Daily Digest schedule every 60s
+  dailyDigestTimer = setInterval(async () => {
+    const tg = store.get('telegram') || {};
+    if (!tg.enabled || !tg.dailyDigestEnabled || !tg.botToken) return;
+    const now = new Date();
+    const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    if (tg.lastDigestDate === todayKey) return;
+    const [hStr, mStr] = String(tg.dailyDigestTime || '21:00').split(':');
+    const targetMin = (parseInt(hStr, 10) || 21) * 60 + (parseInt(mStr, 10) || 0);
+    const curMin = now.getHours() * 60 + now.getMinutes();
+    if (curMin >= targetMin) {
+      store.update({ telegram: { ...tg, lastDigestDate: todayKey } });
+      await telegramBot.sendDailyDigest(await buildFullState()).catch(() => {});
+    }
+  }, 60000);
 
   // Watch for LAN IP changes & refresh ARP vendor table periodically
   ipWatchTimer = setInterval(async () => {

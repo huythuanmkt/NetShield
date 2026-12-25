@@ -236,6 +236,30 @@
           </div>
         </div>
 
+        <!-- Focus Mode (Pomodoro 1-Click) Bar -->
+        <div class="card focus-bar" id="focusModeBar">
+          <div class="focus-bar-left">
+            <div class="focus-icon" id="focusModeIcon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></svg>
+            </div>
+            <div class="focus-copy">
+              <div class="focus-title-row">
+                <strong>Chế độ Tập trung (Focus Mode)</strong>
+                <span class="pill pill-violet tabular hidden" id="pillFocusCountdown">Tập trung • còn 60:00</span>
+              </div>
+              <span class="muted small" id="focusModeDesc">Tạm chặn nhanh TikTok, Facebook, Instagram, YouTube, Mua sắm &amp; Game trong 1 chạm</span>
+            </div>
+          </div>
+          <div class="focus-bar-actions">
+            <div class="focus-presets" id="focusPresetBtns">
+              <button class="btn btn-secondary btn-xs" data-focus-min="30">30 phút</button>
+              <button class="btn btn-secondary btn-xs" data-focus-min="60">60 phút</button>
+              <button class="btn btn-secondary btn-xs" data-focus-min="120">120 phút</button>
+            </div>
+            <button class="btn btn-danger btn-xs hidden" id="btnStopFocus">Tắt Tập trung</button>
+          </div>
+        </div>
+
         <!-- KPI Stats -->
         <div class="kpi-grid">
           <div class="card kpi-card">
@@ -246,7 +270,7 @@
           <div class="card kpi-card kpi-blocked">
             <div class="kpi-label">Quảng cáo đã chặn</div>
             <div class="kpi-value tabular" id="statBlockedQueries">0</div>
-            <div class="kpi-sub tabular">Tổng tích lũy: <span id="statLifetimeBlocked">0</span></div>
+            <div class="kpi-sub tabular">Tích lũy: <span id="statLifetimeBlocked">0</span> • ~<span id="statSavedData" style="white-space:nowrap">0 KB</span></div>
           </div>
           <div class="card kpi-card kpi-rate">
             <div class="kpi-label">Tỷ lệ chặn</div>
@@ -265,12 +289,19 @@
           <div class="card chart-card">
             <div class="card-header">
               <div>
-                <h3>Lưu lượng DNS (20 phút gần nhất)</h3>
-                <span class="muted small">Cập nhật tự động theo từng phút</span>
+                <h3 id="chartTitle">Lưu lượng DNS (20 phút gần nhất)</h3>
+                <span class="muted small" id="chartSubtitle">Cập nhật tự động theo từng phút</span>
               </div>
-              <div class="chart-legend">
-                <span><i class="dot dot-allowed"></i> Cho phép</span>
-                <span><i class="dot dot-blocked"></i> Đã chặn</span>
+              <div class="chart-header-right">
+                <div class="seg-tabs" id="chartRangeTabs">
+                  <button class="seg-tab active" data-range="live">20 phút</button>
+                  <button class="seg-tab" data-range="7d">7 ngày</button>
+                  <button class="seg-tab" data-range="30d">30 ngày</button>
+                </div>
+                <div class="chart-legend">
+                  <span><i class="dot dot-allowed"></i> Cho phép</span>
+                  <span><i class="dot dot-blocked"></i> Đã chặn</span>
+                </div>
               </div>
             </div>
             <div class="chart-wrap">
@@ -469,7 +500,7 @@
                   <th style="width: 155px">Thiết bị</th>
                   <th>Tên miền</th>
                   <th style="width: 72px">Loại</th>
-                  <th style="width: 112px">Trạng thái</th>
+                  <th style="width: 128px">Trạng thái</th>
                   <th style="width: 76px">Độ trễ</th>
                   <th style="width: 145px" class="text-right">Hành động nhanh</th>
                 </tr>
@@ -487,7 +518,7 @@
         <div class="view-header">
           <div>
             <h1>Bộ lọc quảng cáo</h1>
-            <p class="subtitle">Quản lý nguồn danh sách chặn tự động, danh sách chặn riêng / ngoại lệ và kiểm tra tên miền.</p>
+            <p class="subtitle">Quản lý nguồn danh sách chặn tự động, danh sách chặn riêng / ngoại lệ, tên miền nội bộ và kiểm tra tên miền.</p>
           </div>
           <div class="header-actions">
             <button class="btn btn-primary btn-sm" id="btnUpdateAllLists">Cập nhật tất cả bộ lọc</button>
@@ -504,6 +535,7 @@
         <div class="subnav" id="filtersSubnav">
           <button class="subnav-tab active" data-subtab="sources">Nguồn bộ lọc</button>
           <button class="subnav-tab" data-subtab="lists">Chặn &amp; Ngoại lệ</button>
+          <button class="subnav-tab" data-subtab="rewrites">Tên miền nội bộ</button>
           <button class="subnav-tab" data-subtab="tester">Kiểm tra tên miền</button>
         </div>
 
@@ -563,7 +595,30 @@
           </div>
         </div>
 
-        <!-- FILTERS TAB 3: DOMAIN TESTER -->
+        <!-- FILTERS TAB 3: LOCAL DNS REWRITES -->
+        <div class="subnav-panel" data-subpanel="rewrites">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>Ánh xạ tên miền nội bộ (Custom DNS Rewrites)</h3>
+                <span class="muted small">Đặt tên miền ngắn gọn như <code>router.home</code> hoặc <code>nas.local</code> trỏ về IP trong mạng LAN (hoạt động trên cả PC và điện thoại Wi-Fi).</span>
+              </div>
+              <span class="pill pill-cyan tabular" id="rewritesCount">0 ánh xạ</span>
+            </div>
+
+            <div class="inline-form">
+              <input type="text" id="inputRewriteDomain" class="input mono" placeholder="Tên miền nội bộ (vd: router.home, nas.local)">
+              <input type="text" id="inputRewriteIp" class="input mono" placeholder="Địa chỉ IP đích (vd: 192.168.1.1)">
+              <button class="btn btn-primary btn-sm" id="btnAddRewrite">Thêm ánh xạ</button>
+            </div>
+
+            <div id="dnsRewritesList" class="source-list">
+              <div class="empty-state" style="padding: 24px 12px;">Chưa có ánh xạ tên miền nội bộ nào.</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- FILTERS TAB 4: DOMAIN TESTER -->
         <div class="subnav-panel" data-subpanel="tester">
           <div class="card tester-card">
             <div class="card-header">
@@ -810,6 +865,24 @@
                   <span class="slider"></span>
                 </label>
               </div>
+
+              <div class="setting-toggle-row">
+                <div>
+                  <div class="setting-title">Báo cáo tổng kết cuối ngày tự động (Daily Digest)</div>
+                  <div class="muted small">Tự động gửi thống kê số quảng cáo đã chặn, dung lượng tiết kiệm &amp; Top miền chặn mỗi ngày.</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="chkTgDailyDigest">
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="digest-controls-row" id="tgDigestTimeRow">
+                <label class="small muted" for="inpTgDigestTime">Giờ gửi mỗi ngày:</label>
+                <input type="time" id="inpTgDigestTime" class="input tabular" value="21:00" style="width: 112px; padding: 6px 10px;">
+                <button class="btn btn-secondary btn-xs" id="btnTgSaveDigestTime">Lưu giờ</button>
+                <button class="btn btn-ghost btn-xs" id="btnTgSendDigestNow">Gửi báo cáo ngay</button>
+              </div>
             </div>
 
             <div class="card">
@@ -823,11 +896,12 @@
                 <div class="cmd-item"><code class="mono">/menu</code><span>Bảng điều khiển nút bấm tổng hợp</span></div>
                 <div class="cmd-item"><code class="mono">/on · /off</code><span>Bật hoặc tắt chặn quảng cáo DNS</span></div>
                 <div class="cmd-item"><code class="mono">/pause 15</code><span>Tạm dừng lọc 5 / 15 / 30 phút</span></div>
+                <div class="cmd-item"><code class="mono">/focus 60</code><span>Bật/tắt Chế độ Tập trung (30 / 60 / 120p)</span></div>
                 <div class="cmd-item"><code class="mono">/wifi on|off</code><span>Bật/tắt chia sẻ bộ lọc qua Wi-Fi</span></div>
                 <div class="cmd-item"><code class="mono">/services</code><span>Bật/tắt TikTok, 18+, Smart TV, SafeSearch...</span></div>
                 <div class="cmd-item"><code class="mono">/devices</code><span>Quản lý từng thiết bị (bỏ qua / khóa mạng)</span></div>
                 <div class="cmd-item"><code class="mono">/block · /allow</code><span>Thêm nhanh Blacklist hoặc Whitelist</span></div>
-                <div class="cmd-item"><code class="mono">/stats · /logs</code><span>Xem thống kê, Top quảng cáo &amp; Nhật ký</span></div>
+                <div class="cmd-item"><code class="mono">/stats · /report</code><span>Thống kê phiên, báo cáo 7 ngày &amp; dung lượng tiết kiệm</span></div>
                 <div class="cmd-item"><code class="mono">/update · /flush</code><span>Cập nhật bộ lọc &amp; xóa cache DNS từ xa</span></div>
               </div>
             </div>
@@ -1068,10 +1142,68 @@
               <button class="btn btn-secondary btn-sm" id="btnSavePorts">Áp dụng cổng mạng</button>
             </div>
           </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>Chặn nâng cao &amp; Tối ưu hiệu năng DNS</h3>
+                <span class="muted small">Các kỹ thuật bảo vệ tầng sâu và tăng tốc phản hồi truy vấn cho máy tính &amp; Wi-Fi</span>
+              </div>
+            </div>
+
+            <div class="setting-toggle-row" style="padding-top: 0;">
+              <div>
+                <div class="setting-title">Chặn quảng cáo ngụy trang (CNAME Cloaking Protection)</div>
+                <div class="muted small">Tự động kiểm tra chuỗi CNAME trả về từ máy chủ DNS để chặn tracker ẩn dưới tên miền chính chủ.</div>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="chkCnameCloak">
+                <span class="slider"></span>
+              </label>
+            </div>
+
+            <div class="setting-toggle-row">
+              <div>
+                <div class="setting-title">Ngăn ứng dụng tự vượt bộ lọc (Canary Domains Guard)</div>
+                <div class="muted small">Trả về NXDOMAIN chuẩn RFC cho Firefox DoH &amp; Apple iCloud Private Relay để giữ bộ lọc Wi-Fi luôn hoạt động.</div>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="chkCanaryGuard">
+                <span class="slider"></span>
+              </label>
+            </div>
+
+            <div class="setting-toggle-row">
+              <div>
+                <div class="setting-title">Bộ nhớ đệm tối ưu (Optimistic Cache — phản hồi &lt; 1 ms)</div>
+                <div class="muted small">Trả ngay kết quả từ bộ nhớ đệm khi TTL vừa hết hạn đồng thời âm thầm làm mới ở nền cho lần truy cập tiếp theo.</div>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="chkOptimisticCache">
+                <span class="slider"></span>
+              </label>
+            </div>
+          </div>
         </div>
 
         <!-- SETTINGS GROUP 3: MAINTENANCE & BACKUP -->
         <div class="settings-panel" id="stab-maintenance">
+          <div class="card" id="diagnosticsCard">
+            <div class="card-header">
+              <div>
+                <h3>Chẩn đoán mạng &amp; Đo tốc độ DNS 1 chạm</h3>
+                <span class="muted small">Kiểm tra sức khỏe máy chủ DNS nội bộ và đo độ trễ thực tế tới Cloudflare, Google, Quad9 &amp; AdGuard</span>
+              </div>
+              <div class="header-actions">
+                <button class="btn btn-accent btn-sm hidden" id="btnUseFastestDns">Dùng máy chủ nhanh nhất</button>
+                <button class="btn btn-primary btn-sm" id="btnRunDiagnostics">Chạy chẩn đoán &amp; Đo tốc độ</button>
+              </div>
+            </div>
+            <div id="diagnosticsBody" class="diag-body">
+              <div class="muted small">Nhấn <strong>Chạy chẩn đoán &amp; Đo tốc độ</strong> để kiểm tra cấu hình DNS và tìm máy chủ thượng nguồn có độ trễ thấp nhất với mạng nhà bạn.</div>
+            </div>
+          </div>
+
           <div class="card">
             <div class="card-header">
               <div>
@@ -1120,13 +1252,13 @@
                 <h3>Cập nhật phần mềm</h3>
                 <span class="muted small" id="updateSubtitle">Tự động kiểm tra và tải bản cài đặt mới nhất từ GitHub Releases</span>
               </div>
-              <span class="pill tabular" id="updateStatusPill">v2.0.0</span>
+              <span class="pill tabular" id="updateStatusPill">v2.1.0</span>
             </div>
 
             <div class="update-main-row">
               <div class="update-info">
                 <div class="update-ver-line">
-                  <strong id="updateHeadline">Phiên bản hiện tại: v2.0.0</strong>
+                  <strong id="updateHeadline">Phiên bản hiện tại: v2.1.0</strong>
                   <span class="pill pill-muted tabular" id="updateArchPill">win64</span>
                 </div>
                 <div class="muted small" id="updateDetailText">Chưa kiểm tra bản cập nhật trong phiên này.</div>

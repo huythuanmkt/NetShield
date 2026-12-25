@@ -1,6 +1,6 @@
 {
   "name": "netshield-dns",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "NetShield - Giám sát chặn quảng cáo theo thời gian thực cho Windows và chia sẻ bộ lọc qua Wi-Fi",
   "author": "huythuanmkt",
   "repository": {
@@ -40,7 +40,8 @@
     },
     "asar": true,
     "asarUnpack": [
-      "assets/**"
+      "assets/**",
+      "src/dns/filterWorker.js"
     ],
     "files": [
       "src/**/*",

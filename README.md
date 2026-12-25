@@ -1,20 +1,20 @@
 # 🛡️ NetShield — Giám sát chặn quảng cáo theo thời gian thực
 
-**NetShield** là ứng dụng chặn quảng cáo toàn hệ thống cho máy tính Windows, chia sẻ bộ lọc qua Wi-Fi cho điện thoại và Smart TV trong gia đình, kiểm soát dịch vụ & khung giờ cho trẻ nhỏ, đồng thời hỗ trợ **điều khiển từ xa qua Telegram Bot**.
+**NetShield** là ứng dụng chặn quảng cáo toàn hệ thống cho máy tính Windows, chia sẻ bộ lọc qua Wi-Fi cho điện thoại và Smart TV trong gia đình, kiểm soát dịch vụ & khung giờ cho trẻ nhỏ, hỗ trợ **Chế độ Tập trung (Focus Mode)**, **Chặn quảng cáo ngụy trang (CNAME Cloaking)** và **điều khiển từ xa qua Telegram Bot**.
 
 ---
 
 ## ✨ Tính năng nổi bật
 
-### 1. Chặn quảng cáo toàn máy & Tạm dừng nhanh có hẹn giờ
-Bật/tắt bảo vệ tức thì chỉ với một nút gạt. Hỗ trợ **Tạm dừng nhanh 5 / 15 / 30 phút** ngay trên giao diện chính và khay hệ thống (hết giờ tự động bật lại). Theo dõi trực quan số quảng cáo đã chặn, tỷ lệ chặn và biểu đồ lưu lượng từng phút. Khi tắt hoặc thoát ứng dụng, mạng Windows tự động trở về trạng thái ban đầu an toàn.
+### 1. Chặn quảng cáo toàn máy, Chế độ Tập trung & Biểu đồ lịch sử 7 / 30 ngày
+Bật/tắt bảo vệ tức thì chỉ với một nút gạt. Hỗ trợ **Tạm dừng nhanh 5 / 15 / 30 phút** và **Chế độ Tập trung (Focus Mode) 30 / 60 / 120 phút** để tạm chặn mạng xã hội, YouTube, mua sắm và game chỉ bằng 1 chạm. Theo dõi trực quan số quảng cáo đã chặn, **dung lượng băng thông ước tính tiết kiệm** và biểu đồ lưu lượng **20 phút / 7 ngày / 30 ngày**. Khi tắt hoặc thoát ứng dụng, mạng Windows tự động trở về trạng thái ban đầu an toàn.
 
 ![Tổng quan NetShield - Giao diện Tối](docs/screenshots/01-dashboard-dark.png)
 
 ---
 
 ### 2. Giao diện hiện đại (Tối nền đen / Sáng nền trắng) & Thu gọn thanh bên
-Thiết kế tối giản sử dụng phông chữ **Google Sans**, chuyển đổi mượt mà giữa **Giao diện Tối (nền đen)** và **Giao diện Sáng (nền trắng)**, hỗ trợ **thu gọn thanh điều hướng bên trái** để mở rộng không gian hiển thị và thu gọn xuống khay hệ thống (System Tray).
+Thiết kế tối giản sử dụng phông chữ **Google Sans**, chuyển đổi mượt mà giữa **Giao diện Tối (nền đen)** và **Giao diện Sáng (nền trắng)**, hỗ trợ **thu gọn thanh điều hướng bên trái** để mở rộng không gian hiển thị và thu gọn xuống khay hệ thống (System Tray) cực nhẹ.
 
 ![Tổng quan NetShield - Giao diện Sáng](docs/screenshots/02-dashboard-light.png)
 
@@ -30,19 +30,24 @@ Biến máy tính thành trung tâm lọc quảng cáo cho cả nhà không cầ
 
 ---
 
-### 4. Nhật ký truy cập & Cảnh báo an toàn thời gian thực
-Xem mọi tên miền máy tính, điện thoại và TV đang kết nối theo từng giây, lọc theo thiết bị hoặc trạng thái (*Đã chặn / Lừa đảo / SafeSearch / Cho phép*), và nhấn **Chặn** hoặc **Cho phép** ngay trên từng dòng.
+### 4. Nhật ký truy cập & Chặn quảng cáo tầng sâu theo thời gian thực
+Xem mọi tên miền máy tính, điện thoại và TV đang kết nối theo từng giây, lọc theo thiết bị hoặc trạng thái, và nhấn **Chặn** hoặc **Cho phép** ngay trên từng dòng:
+- **Chặn quảng cáo ngụy trang (CNAME Cloaking):** Phát hiện và chặn tracker ẩn dưới tên miền chính chủ.
+- **Ngăn ứng dụng vượt bộ lọc (Canary Guard):** Giữ bộ lọc Wi-Fi luôn có hiệu lực với Firefox DoH và Apple iCloud Private Relay.
+- **Bộ nhớ đệm tối ưu:** Phản hồi siêu nhanh dưới 1 ms ngay cả khi tải nhiều thiết bị cùng lúc.
 
 ![Nhật ký truy vấn thời gian thực](docs/screenshots/04-query-log.png)
 
 ---
 
-### 5. Bộ lọc quảng cáo đa nguồn & Chống lừa đảo
-Gom gọn thành 3 mục **Nguồn bộ lọc**, **Chặn & Ngoại lệ** và **Kiểm tra tên miền**:
+### 5. Bộ lọc quảng cáo đa nguồn & Tên miền nội bộ (Custom DNS Rewrites)
+Gom gọn thành 4 mục **Nguồn bộ lọc**, **Chặn & Ngoại lệ**, **Tên miền nội bộ** và **Kiểm tra tên miền**:
 - Tích hợp sẵn các bộ lọc uy tín quốc tế và Việt Nam: **AdGuard**, **StevenBlack**, **HostsVN**, **OISD**, **Phishing Army** và **HaGeZi Threat Intelligence**.
-- Tự động cập nhật định kỳ, hỗ trợ thêm nguồn URL riêng và quản lý Blacklist / Whitelist linh hoạt.
+- **Tên miền nội bộ:** Tự đặt tên miền ngắn gọn như `router.home`, `nas.local` trỏ về thiết bị trong mạng LAN cho cả PC lẫn điện thoại Wi-Fi.
 
 ![Bộ lọc quảng cáo](docs/screenshots/05-filters.png)
+
+![Ánh xạ tên miền nội bộ](docs/screenshots/10-dns-rewrites.png)
 
 ---
 
@@ -56,21 +61,25 @@ Gom gọn thành 3 mục **Nguồn bộ lọc**, **Chặn & Ngoại lệ** và *
 
 ---
 
-### 7. Điều khiển từ xa qua Telegram Bot
+### 7. Điều khiển từ xa qua Telegram Bot & Báo cáo cuối ngày tự động
 Quản lý toàn bộ NetShield ngay trên Telegram từ bất kỳ đâu (không cần mở cổng Router):
 - Ghép nối tài khoản an toàn bằng **mã 6 số (`/pair`)**, chỉ tài khoản được cấp phép mới có quyền gửi lệnh.
-- Điều khiển bằng **bảng nút bấm trực quan (`/menu`)** hoặc lệnh nhanh: bật/tắt DNS, tạm dừng 5/15/30 phút, bật/tắt Wi-Fi Share, bật/tắt từng dịch vụ, khóa mạng / bỏ qua lọc từng thiết bị, thêm Blacklist/Whitelist, xem thống kê & nhật ký.
-- Chủ động gửi thông báo về Telegram khi chặn trang lừa đảo, khi IP Wi-Fi thay đổi hoặc khi có thiết bị mới kết nối.
+- Điều khiển bằng **bảng nút bấm trực quan (`/menu`)** hoặc lệnh nhanh: bật/tắt DNS, tạm dừng 5/15/30 phút, **Chế độ Tập trung (`/focus`)**, xem **báo cáo 7 ngày (`/report`)**, bật/tắt Wi-Fi Share, bật/tắt dịch vụ, quản lý từng thiết bị, thêm Blacklist/Whitelist.
+- Chủ động gửi cảnh báo lừa đảo, đổi IP Wi-Fi, thiết bị mới và **Báo cáo tổng kết cuối ngày tự động (Daily Digest)** theo khung giờ tùy chọn.
 
 ![Điều khiển từ xa qua Telegram Bot](docs/screenshots/08-telegram-bot.png)
 
+![Thông báo tự động và Báo cáo cuối ngày qua Telegram](docs/screenshots/12-telegram-digest.png)
+
 ---
 
-### 8. Cài đặt gọn gàng, Khởi động cùng Windows, Sao lưu & Tự động cập nhật
+### 8. Chẩn đoán mạng 1 chạm, Đo tốc độ DNS, Sao lưu & Tự động cập nhật
 Cài đặt được gom gọn thành 4 nhóm (**Chung & Giao diện**, **Mạng & DNS**, **Bảo trì & Sao lưu**, **Cập nhật phần mềm**):
-- **Tự khởi động cùng Windows** chạy ngầm không hiện hộp thoại UAC.
-- **Xuất / Nhập sao lưu cấu hình (`.json`)** nhanh gọn khi đổi máy hoặc cài lại Windows.
+- **Chẩn đoán mạng & Đo tốc độ DNS 1 chạm:** Kiểm tra sức khỏe toàn diện và đo độ trễ thực tế tới Cloudflare, Google, Quad9, AdGuard kèm nút chọn máy chủ nhanh nhất.
+- **Tự khởi động cùng Windows** chạy ngầm không hiện hộp thoại UAC & **Xuất / Nhập sao lưu cấu hình (`.json`)**.
 - **Tự động kiểm tra, tải về và cài đặt phiên bản mới** trực tiếp từ GitHub Releases.
+
+![Chẩn đoán mạng và Đo tốc độ DNS 1 chạm](docs/screenshots/11-diagnostics-benchmark.png)
 
 ![Cài đặt gọn gàng, thanh bên thu gọn và tự động cập nhật](docs/screenshots/09-settings-update.png)
 
@@ -79,7 +88,7 @@ Cài đặt được gom gọn thành 4 nhóm (**Chung & Giao diện**, **Mạng
 ## 📥 Tải về và cài đặt
 
 Truy cập mục **[Releases](https://github.com/huythuanmkt/NetShield/releases)** để tải bộ cài đặt chính thức cho Windows:
-- **Windows 64-bit (`win64`):** `NetShield-DNS-Setup-2.0.0-win64.exe`
-- **Windows 32-bit (`win86`):** `NetShield-DNS-Setup-2.0.0-win86.exe`
+- **Windows 64-bit (`win64`):** `NetShield-DNS-Setup-2.1.0-win64.exe`
+- **Windows 32-bit (`win86`):** `NetShield-DNS-Setup-2.1.0-win86.exe`
 
 Chạy tệp cài đặt và làm theo hướng dẫn trên màn hình để hoàn tất.

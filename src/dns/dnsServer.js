@@ -16,6 +16,25 @@ const RCODE_SERVFAIL = 2;
 const RCODE_NXDOMAIN = 3;
 const RCODE_REFUSED = 5;
 
+// Browser/OS DNS-bypass canary domains (RFC-mandated NXDOMAIN tells Firefox/iOS to respect local DNS)
+const CANARY_DOMAINS = new Set([
+  'use-application-dns.net',
+  'mask.icloud.com',
+  'mask-h2.icloud.com',
+  'mask-api.icloud.com',
+]);
+
+// Conservative estimate of average ad/tracker payload saved per blocked DNS request
+const ESTIMATED_BYTES_PER_BLOCK = 18 * 1024;
+
+function getLocalDateKey(ts = Date.now()) {
+  const d = new Date(ts);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
 function normalizeIp(ip) {
   if (!ip) return '127.0.0.1';
   if (ip.startsWith('::ffff:')) return ip.slice(7);
@@ -52,20 +71,29 @@ function isPrivateLanIp(ip) {
 }
 
 class DnsCache {
-  constructor(maxEntries = 4000) {
+  constructor(maxEntries = 5000) {
     this.maxEntries = maxEntries;
     this.map = new Map();
     this.hits = 0;
+    this.staleHits = 0;
+    this.negativeHits = 0;
     this.misses = 0;
   }
 
-  get(key) {
+  get(key, { allowStale = true } = {}) {
     const entry = this.map.get(key);
     if (!entry) {
       this.misses++;
       return null;
     }
-    if (Date.now() > entry.expiresAt) {
+    const now = Date.now();
+    if (now > entry.staleUntil) {
+      this.map.delete(key);
+      this.misses++;
+      return null;
+    }
+    const isStale = now > entry.freshUntil;
+    if (isStale && (!allowStale || entry.isNegative)) {
       this.map.delete(key);
       this.misses++;
       return null;
@@ -74,20 +102,33 @@ class DnsCache {
     this.map.delete(key);
     this.map.set(key, entry);
     this.hits++;
-    return entry;
+    if (isStale) this.staleHits++;
+    if (entry.isNegative) this.negativeHits++;
+    return {
+      buffer: entry.buffer,
+      stale: isStale,
+      isNegative: entry.isNegative,
+    };
   }
 
-  set(key, buffer, ttlSec) {
-    const clampedTtl = Math.max(15, Math.min(ttlSec || 60, 300));
+  set(key, buffer, ttlSec, { isNegative = false, optimisticGraceSec = 1800 } = {}) {
+    const clampedTtl = isNegative
+      ? Math.max(15, Math.min(ttlSec || 45, 60))
+      : Math.max(20, Math.min(ttlSec || 60, 600));
     if (this.map.has(key)) {
       this.map.delete(key);
     } else if (this.map.size >= this.maxEntries) {
       const oldestKey = this.map.keys().next().value;
       this.map.delete(oldestKey);
     }
+    const now = Date.now();
+    const freshUntil = now + clampedTtl * 1000;
+    const staleUntil = isNegative ? freshUntil : freshUntil + optimisticGraceSec * 1000;
     this.map.set(key, {
       buffer,
-      expiresAt: Date.now() + clampedTtl * 1000,
+      freshUntil,
+      staleUntil,
+      isNegative,
     });
   }
 
@@ -100,8 +141,123 @@ class DnsCache {
       size: this.map.size,
       maxEntries: this.maxEntries,
       hits: this.hits,
+      staleHits: this.staleHits,
+      negativeHits: this.negativeHits,
       misses: this.misses,
     };
+  }
+}
+
+/**
+ * Persistent multiplexed UDP upstream pool: reuses one UDP socket per upstream
+ * instead of allocating/closing a new socket on every DNS lookup.
+ */
+class UpstreamUdpPool {
+  constructor() {
+    this.pools = new Map(); // "ip:port" -> { socket, pending: Map<txId, {resolve, reject, timer, origId}>, nextId }
+  }
+
+  _getPool(ip, port) {
+    const key = `${ip}:${port}`;
+    let pool = this.pools.get(key);
+    if (pool) return pool;
+
+    const socket = dgram.createSocket('udp4');
+    pool = {
+      key,
+      ip,
+      port,
+      socket,
+      pending: new Map(),
+      nextId: Math.floor(Math.random() * 60000) + 1,
+    };
+
+    socket.on('message', (resp) => {
+      if (resp.length < 2) return;
+      const txId = resp.readUInt16BE(0);
+      const req = pool.pending.get(txId);
+      if (!req) return;
+      pool.pending.delete(txId);
+      clearTimeout(req.timer);
+      const out = Buffer.from(resp);
+      out.writeUInt16BE(req.origId, 0);
+      req.resolve(out);
+    });
+
+    const resetPool = (err) => {
+      this.pools.delete(key);
+      for (const req of pool.pending.values()) {
+        clearTimeout(req.timer);
+        req.reject(err || new Error('Upstream UDP socket closed'));
+      }
+      pool.pending.clear();
+      try {
+        socket.close();
+      } catch {
+        // ignore
+      }
+    };
+
+    socket.on('error', resetPool);
+    socket.on('close', () => {
+      if (this.pools.get(key) === pool) this.pools.delete(key);
+    });
+
+    this.pools.set(key, pool);
+    return pool;
+  }
+
+  query(rawMsg, ip, port = 53, timeoutMs = 2500) {
+    return new Promise((resolve, reject) => {
+      if (!rawMsg || rawMsg.length < 2) {
+        return reject(new Error('Invalid DNS packet'));
+      }
+      const pool = this._getPool(ip, port);
+      const origId = rawMsg.readUInt16BE(0);
+
+      // Pick a free 16-bit transaction ID
+      let txId = pool.nextId;
+      let attempts = 0;
+      do {
+        txId = (txId % 65534) + 1;
+        attempts++;
+      } while (pool.pending.has(txId) && attempts < 100);
+      pool.nextId = txId;
+
+      const outBuf = Buffer.from(rawMsg);
+      outBuf.writeUInt16BE(txId, 0);
+
+      const timer = setTimeout(() => {
+        if (pool.pending.delete(txId)) {
+          reject(new Error(`UDP upstream timeout (${ip})`));
+        }
+      }, timeoutMs);
+
+      pool.pending.set(txId, { resolve, reject, timer, origId });
+
+      pool.socket.send(outBuf, port, ip, (err) => {
+        if (err && pool.pending.delete(txId)) {
+          clearTimeout(timer);
+          reject(err);
+        }
+      });
+    });
+  }
+
+  closeAll() {
+    for (const pool of this.pools.values()) {
+      for (const req of pool.pending.values()) {
+        clearTimeout(req.timer);
+        req.reject(new Error('DNS server stopped'));
+      }
+      pool.pending.clear();
+      try {
+        pool.socket.close();
+      } catch {
+        // ignore
+      }
+    }
+    this.pools.clear();
   }
 }
 
@@ -120,8 +276,11 @@ class DnsServer extends EventEmitter {
     this.bindHost = '127.0.0.1';
     this.port = 53;
     this.pausedUntil = null;
+    this.focusUntil = null;
 
-    this.cache = new DnsCache(4000);
+    this.cache = new DnsCache(5000);
+    this.udpPool = new UpstreamUdpPool();
+    this._refreshingKeys = new Set();
     this.queryLog = [];
     this.maxLogs = 500;
     this.logSeq = 0;
@@ -301,6 +460,8 @@ class DnsServer extends EventEmitter {
     }
 
     await Promise.all(closers);
+    this.udpPool.closeAll();
+    this._refreshingKeys.clear();
     this.emit('status', this.getStatus());
   }
 
@@ -474,6 +635,80 @@ class DnsServer extends EventEmitter {
     });
   }
 
+  _buildNxdomainResponse(query, question) {
+    const rd = (query.flags || 0) & dnsPacket.RECURSION_DESIRED;
+    return dnsPacket.encode({
+      id: query.id,
+      type: 'response',
+      flags: dnsPacket.RECURSION_AVAILABLE | rd | RCODE_NXDOMAIN,
+      questions: [question],
+      answers: [],
+      authorities: [
+        {
+          type: 'SOA',
+          class: 'IN',
+          name: question.name,
+          ttl: 60,
+          data: {
+            mname: 'ns.netshield.local',
+            rname: 'hostmaster.netshield.local',
+            serial: 1,
+            refresh: 3600,
+            retry: 600,
+            expire: 86400,
+            minimum: 60,
+          },
+        },
+      ],
+    });
+  }
+
+  _buildRewriteResponse(query, question, targetIp) {
+    const rd = (query.flags || 0) & dnsPacket.RECURSION_DESIRED;
+    const answers = [];
+    const isV4 = net.isIPv4(targetIp);
+    const isV6 = net.isIPv6(targetIp);
+
+    if (question.type === 'A' && isV4) {
+      answers.push({
+        type: 'A',
+        class: 'IN',
+        name: question.name,
+        ttl: 60,
+        data: targetIp,
+      });
+    } else if (question.type === 'AAAA' && isV6) {
+      answers.push({
+        type: 'AAAA',
+        class: 'IN',
+        name: question.name,
+        ttl: 60,
+        data: targetIp,
+      });
+    }
+
+    return dnsPacket.encode({
+      id: query.id,
+      type: 'response',
+      flags: dnsPacket.RECURSION_AVAILABLE | rd | RCODE_NOERROR,
+      questions: [question],
+      answers,
+    });
+  }
+
+  _findDnsRewrite(domain, cfg) {
+    const list = cfg.dnsRewrites;
+    if (!Array.isArray(list) || list.length === 0) return null;
+    for (const item of list) {
+      if (!item || item.enabled === false) continue;
+      const d = String(item.domain || '').trim().toLowerCase().replace(/\.+$/, '');
+      if (d && d === domain && item.ip && (net.isIPv4(item.ip) || net.isIPv6(item.ip))) {
+        return item;
+      }
+    }
+    return null;
+  }
+
   setPausedUntil(timestampMs) {
     this.pausedUntil = timestampMs && timestampMs > Date.now() ? timestampMs : null;
   }
@@ -483,6 +718,20 @@ class DnsServer extends EventEmitter {
     if (Date.now() >= this.pausedUntil) {
       this.pausedUntil = null;
       this.emit('pause-expired');
+      return false;
+    }
+    return true;
+  }
+
+  setFocusUntil(timestampMs) {
+    this.focusUntil = timestampMs && timestampMs > Date.now() ? timestampMs : null;
+  }
+
+  isFocusActive() {
+    if (!this.focusUntil) return false;
+    if (Date.now() >= this.focusUntil) {
+      this.focusUntil = null;
+      this.emit('focus-expired');
       return false;
     }
     return true;
@@ -512,12 +761,28 @@ class DnsServer extends EventEmitter {
       }
     }
 
-    // 3. Respect Custom Whitelist before service blocking
+    // 3. Respect Custom Whitelist before service/focus blocking
     if (typeof this.filterEngine.isWhitelisted === 'function' && this.filterEngine.isWhitelisted(domain)) {
       return { action: 'allow' };
     }
 
-    // 4. Service & Category blocking (Global + Per-device)
+    // 4. Focus Mode (Pomodoro) distraction blocking
+    const focusOn = this.isFocusActive();
+    if (focusOn) {
+      const focusSvcs = Array.isArray(cfg.focusServices) && cfg.focusServices.length > 0
+        ? cfg.focusServices
+        : ['tiktok', 'facebook', 'instagram', 'youtube', 'shopping', 'gaming'];
+      const focusMatch = matchBlockedService(domain, focusSvcs);
+      if (focusMatch) {
+        return {
+          action: 'block',
+          reason: 'focus-mode',
+          matchedRule: focusMatch.serviceName,
+        };
+      }
+    }
+
+    // 5. Service & Category blocking (Global + Per-device)
     const activeServices = new Set(Array.isArray(cfg.globalBlockedServices) ? cfg.globalBlockedServices : []);
     if (devRule && Array.isArray(devRule.blockedServices) && devRule.blockedServices.length > 0) {
       const scheduleControlsServices = Boolean(schedule && schedule.enabled && schedule.mode === 'services');
@@ -539,6 +804,70 @@ class DnsServer extends EventEmitter {
     }
 
     return { action: 'continue' };
+  }
+
+  _inspectCnameCloaking(decoded, deviceKey, cfg) {
+    if (!decoded || !Array.isArray(decoded.answers) || decoded.answers.length === 0) {
+      return null;
+    }
+    for (const ans of decoded.answers) {
+      if (ans.type !== 'CNAME' || !ans.data) continue;
+      const target = String(ans.data).toLowerCase().replace(/\.+$/, '');
+      if (!target) continue;
+
+      const policy = this._evaluatePolicy(deviceKey, target, cfg);
+      if (policy.action === 'block') {
+        return {
+          blocked: true,
+          reason: policy.reason === 'phishing' ? 'phishing' : 'cname-cloak',
+          matchedRule: target,
+        };
+      }
+
+      const verdict = this.filterEngine.check(target);
+      if (verdict.blocked) {
+        return {
+          blocked: true,
+          reason: verdict.reason === 'phishing' ? 'phishing' : 'cname-cloak',
+          matchedRule: target,
+        };
+      }
+    }
+    return null;
+  }
+
+  _cacheUpstreamResponse(cacheKey, upstreamResp, decoded) {
+    try {
+      const dec = decoded || dnsPacket.decode(upstreamResp);
+      const rcode = (dec.flags || 0) & 0x0f;
+      if (rcode === RCODE_NOERROR && dec.answers && dec.answers.length > 0) {
+        let minTtl = 120;
+        for (const ans of dec.answers) {
+          if (typeof ans.ttl === 'number' && ans.ttl > 0 && ans.ttl < minTtl) {
+            minTtl = ans.ttl;
+          }
+        }
+        this.cache.set(cacheKey, upstreamResp, minTtl, { isNegative: false });
+      } else if (rcode === RCODE_NXDOMAIN) {
+        // Negative caching (45s) avoids repeated upstream lookups for non-existent domains
+        this.cache.set(cacheKey, upstreamResp, 45, { isNegative: true });
+      }
+    } catch {
+      // ignore exotic RR
+    }
+  }
+
+  _refreshCacheInBackground(cacheKey, rawMsg) {
+    if (this._refreshingKeys.has(cacheKey)) return;
+    this._refreshingKeys.add(cacheKey);
+    this._forwardUpstream(rawMsg)
+      .then((resp) => {
+        this._cacheUpstreamResponse(cacheKey, resp);
+      })
+      .catch(() => {})
+      .finally(() => {
+        this._refreshingKeys.delete(cacheKey);
+      });
   }
 
   async _handlePacket(rawMsg, remoteAddress, reply) {
@@ -584,6 +913,23 @@ class DnsServer extends EventEmitter {
     }
 
     const cfg = this.store.getAll();
+
+    // 0. Local Custom DNS Rewrites (e.g. router.home -> 192.168.1.1)
+    const rewrite = this._findDnsRewrite(domain, cfg);
+    if (rewrite) {
+      reply(this._buildRewriteResponse(query, question, rewrite.ip));
+      this._recordQuery({
+        clientIp,
+        domain,
+        qtype,
+        status: 'rewrite',
+        reason: 'rewrite',
+        matchedRule: rewrite.ip,
+        latencyMs: Date.now() - startTime,
+      });
+      return;
+    }
+
     const localIps = this.getLocalLanIps();
     const isLocalClient = isLoopbackIp(clientIp) || localIps.includes(clientIp);
     const deviceKey = isLocalClient ? '127.0.0.1' : clientIp;
@@ -593,10 +939,29 @@ class DnsServer extends EventEmitter {
     const timedPaused = this.isTimedPaused();
     const shouldFilter = Boolean(cfg.protectionEnabled) && !timedPaused && !isDeviceBypassed;
 
-    // 1. Evaluate Per-Device Schedules, SafeSearch, and Blocked Services
+    // 0.5 Canary Domains Guard (prevents Firefox DoH & Apple iCloud Private Relay bypassing Wi-Fi DNS)
+    if (shouldFilter && cfg.blockCanaryDomains !== false && CANARY_DOMAINS.has(domain)) {
+      reply(this._buildNxdomainResponse(query, question));
+      this._recordQuery({
+        clientIp,
+        domain,
+        qtype,
+        status: 'blocked',
+        reason: 'canary-guard',
+        matchedRule: domain,
+        latencyMs: Date.now() - startTime,
+      });
+      return;
+    }
+
+    let isExplicitWhitelisted = false;
+
+    // 1. Evaluate Per-Device Schedules, SafeSearch, Focus Mode, and Blocked Services
     if (shouldFilter) {
       const policy = this._evaluatePolicy(deviceKey, domain, cfg);
-      if (policy.action === 'block') {
+      if (policy.action === 'allow') {
+        isExplicitWhitelisted = true;
+      } else if (policy.action === 'block') {
         const blockedBuf = this._buildBlockedResponse(query, question);
         reply(blockedBuf);
         this._recordQuery({
@@ -618,9 +983,7 @@ class DnsServer extends EventEmitter {
           });
         }
         return;
-      }
-
-      if (policy.action === 'safesearch') {
+      } else if (policy.action === 'safesearch') {
         const safeBuf = this._buildSafeSearchResponse(query, question, policy.safeIp);
         reply(safeBuf);
         this._recordQuery({
@@ -636,7 +999,7 @@ class DnsServer extends EventEmitter {
       }
 
       // 2. Check Ad & Phishing Filter Engine
-      if (policy.action !== 'allow') {
+      if (!isExplicitWhitelisted) {
         const verdict = this.filterEngine.check(domain);
         if (verdict.blocked) {
           const blockedBuf = this._buildBlockedResponse(query, question);
@@ -664,44 +1027,67 @@ class DnsServer extends EventEmitter {
       }
     }
 
-    // 2. Check LRU DNS Cache
+    // 3. Check Optimistic + Negative LRU DNS Cache
     const cacheKey = `${domain}:${qtype}`;
-    const cached = this.cache.get(cacheKey);
+    const allowStale = cfg.optimisticCacheEnabled !== false;
+    const cached = this.cache.get(cacheKey, { allowStale });
     if (cached) {
       const out = Buffer.from(cached.buffer);
       out.writeUInt16BE(query.id, 0);
       reply(out);
+      if (cached.stale) {
+        this._refreshCacheInBackground(cacheKey, rawMsg);
+      }
       this._recordQuery({
         clientIp,
         domain,
         qtype,
         status: isDeviceBypassed ? 'bypassed' : 'cached',
-        reason: 'cache',
+        reason: cached.stale ? 'cache-optimistic' : (cached.isNegative ? 'cache-negative' : 'cache'),
         matchedRule: null,
         latencyMs: Date.now() - startTime,
       });
       return;
     }
 
-    // 3. Forward to Upstream DNS (UDP or DoH)
+    // 4. Forward to Upstream DNS (UDP Pool or DoH) + CNAME Cloaking Inspection
     try {
       const upstreamResp = await this._forwardUpstream(rawMsg);
-      // Cache valid NOERROR responses
+      let decoded = null;
       try {
-        const decoded = dnsPacket.decode(upstreamResp);
-        const rcode = (decoded.flags || 0) & 0x0f;
-        if (rcode === RCODE_NOERROR && decoded.answers && decoded.answers.length > 0) {
-          let minTtl = 120;
-          for (const ans of decoded.answers) {
-            if (typeof ans.ttl === 'number' && ans.ttl > 0 && ans.ttl < minTtl) {
-              minTtl = ans.ttl;
-            }
-          }
-          this.cache.set(cacheKey, upstreamResp, minTtl);
-        }
+        decoded = dnsPacket.decode(upstreamResp);
       } catch {
-        // Still forward raw buffer even if decode encounters exotic RR
+        decoded = null;
       }
+
+      // Inspect CNAME chain for cloaked trackers/ads/phishing
+      if (shouldFilter && !isExplicitWhitelisted && cfg.cnameCloakingEnabled !== false && decoded) {
+        const cnameHit = this._inspectCnameCloaking(decoded, deviceKey, cfg);
+        if (cnameHit && cnameHit.blocked) {
+          reply(this._buildBlockedResponse(query, question));
+          this._recordQuery({
+            clientIp,
+            domain,
+            qtype,
+            status: 'blocked',
+            reason: cnameHit.reason,
+            matchedRule: cnameHit.matchedRule,
+            latencyMs: Date.now() - startTime,
+          });
+          if (cnameHit.reason === 'phishing') {
+            this.emit('phishing-alert', {
+              clientIp: deviceKey,
+              isLocal: isLocalClient,
+              domain,
+              matchedRule: cnameHit.matchedRule,
+              timestamp: Date.now(),
+            });
+          }
+          return;
+        }
+      }
+
+      this._cacheUpstreamResponse(cacheKey, upstreamResp, decoded);
 
       reply(upstreamResp);
       this._recordQuery({
@@ -761,33 +1147,7 @@ class DnsServer extends EventEmitter {
   }
 
   _queryUdp(rawMsg, upstreamIp, upstreamPort = 53, timeoutMs = 2500) {
-    return new Promise((resolve, reject) => {
-      const client = dgram.createSocket('udp4');
-      let settled = false;
-
-      const finish = (err, buf) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        try {
-          client.close();
-        } catch {
-          // ignore
-        }
-        if (err) reject(err);
-        else resolve(buf);
-      };
-
-      const timer = setTimeout(() => {
-        finish(new Error(`UDP upstream timeout (${upstreamIp})`));
-      }, timeoutMs);
-
-      client.once('error', (err) => finish(err));
-      client.once('message', (resp) => finish(null, resp));
-      client.send(rawMsg, upstreamPort, upstreamIp, (err) => {
-        if (err) finish(err);
-      });
-    });
+    return this.udpPool.query(rawMsg, upstreamIp, upstreamPort, timeoutMs);
   }
 
   async _queryDoh(rawMsg, dohUrl, timeoutMs = 3000) {
@@ -823,10 +1183,26 @@ class DnsServer extends EventEmitter {
     else this.sessionStats.allowedQueries++;
     if (isCached) this.sessionStats.cachedQueries++;
 
-    // Update persistent lifetime counters
+    // Update persistent lifetime counters & 30-day daily history
     const lifetime = this.store.get('lifetimeStats');
     lifetime.totalQueries = (lifetime.totalQueries || 0) + 1;
     if (isBlocked) lifetime.blockedQueries = (lifetime.blockedQueries || 0) + 1;
+
+    const dailyStats = this.store.get('dailyStats');
+    const dateKey = getLocalDateKey(now);
+    if (!dailyStats[dateKey]) {
+      dailyStats[dateKey] = { total: 0, blocked: 0, allowed: 0 };
+      // Keep max 35 days of daily history
+      const keys = Object.keys(dailyStats).sort();
+      while (keys.length > 35) {
+        const oldest = keys.shift();
+        delete dailyStats[oldest];
+      }
+    }
+    dailyStats[dateKey].total++;
+    if (isBlocked) dailyStats[dateKey].blocked++;
+    else dailyStats[dateKey].allowed++;
+
     this.store.scheduleSave();
 
     // Per-device tracking
@@ -1013,15 +1389,44 @@ class DnsServer extends EventEmitter {
       .slice(0, 8)
       .map(([domain, count]) => ({ domain, count }));
 
+    const daily7 = this.getDailyHistory(7);
+    const daily30 = this.getDailyHistory(30);
+    const lifetime = this.store.get('lifetimeStats') || {};
+
     return {
       status: this.getStatus(),
       sessionStats: { ...this.sessionStats },
-      lifetimeStats: { ...(this.store.get('lifetimeStats') || {}) },
+      lifetimeStats: {
+        ...lifetime,
+        estimatedSavedBytes: (lifetime.blockedQueries || 0) * ESTIMATED_BYTES_PER_BLOCK,
+      },
       filterSummary: this.filterEngine.getSummary(),
       devices: devicesList,
       timeline,
+      daily7,
+      daily30,
       topBlocked: topBlockedList,
     };
+  }
+
+  getDailyHistory(days = 7) {
+    const dailyStats = this.store.get('dailyStats') || {};
+    const out = [];
+    const today = new Date();
+    for (let i = days - 1; i >= 0; i--) {
+      const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i);
+      const key = getLocalDateKey(d.getTime());
+      const rec = dailyStats[key] || { total: 0, blocked: 0, allowed: 0 };
+      out.push({
+        date: key,
+        label: `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`,
+        total: rec.total || 0,
+        blocked: rec.blocked || 0,
+        allowed: rec.allowed || 0,
+        savedBytes: (rec.blocked || 0) * ESTIMATED_BYTES_PER_BLOCK,
+      });
+    }
+    return out;
   }
 
   getQueryLog({ search = '', status = 'all', clientIp = 'all', limit = 200 } = {}) {
@@ -1043,6 +1448,9 @@ class DnsServer extends EventEmitter {
 module.exports = {
   DnsServer,
   DnsCache,
+  UpstreamUdpPool,
+  CANARY_DOMAINS,
+  ESTIMATED_BYTES_PER_BLOCK,
   isPrivateLanIp,
   isLoopbackIp,
   normalizeIp,

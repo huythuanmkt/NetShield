@@ -88,7 +88,7 @@ Cài đặt được gom gọn thành 4 nhóm (**Chung & Giao diện**, **Mạng
 ## 📥 Tải về và cài đặt
 
 Truy cập mục **[Releases](https://github.com/huythuanmkt/NetShield/releases)** để tải bộ cài đặt chính thức cho Windows:
-- **Windows 64-bit (`win64`):** `NetShield-DNS-Setup-2.1.0-win64.exe`
-- **Windows 32-bit (`win86`):** `NetShield-DNS-Setup-2.1.0-win86.exe`
+- **Windows 64-bit (`win64`):** `NetShield-DNS-Setup-2.2.0-win64.exe`
+- **Windows 32-bit (`win86`):** `NetShield-DNS-Setup-2.2.0-win86.exe`
 
 Chạy tệp cài đặt và làm theo hướng dẫn trên màn hình để hoàn tất.

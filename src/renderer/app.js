@@ -10,10 +10,44 @@
   let logPaused = false;
   let queryLogs = [];
   let renamingIp = null;
+  let editingRuleIp = null;
   let settingsDirty = false;
+  let telegramTokenDirty = false;
   let currentTheme = 'dark';
+  let sidebarCollapsed = false;
+  let pauseCountdownTimer = null;
+  let pairCountdownTimer = null;
 
   const $ = (id) => document.getElementById(id);
+
+  function applySidebarUi(collapsed) {
+    sidebarCollapsed = Boolean(collapsed);
+    const sb = $('sidebar');
+    const btn = $('btnToggleSidebar');
+    const chk = $('chkSidebarCollapsed');
+    if (sb) sb.classList.toggle('collapsed', sidebarCollapsed);
+    if (btn) btn.classList.toggle('active', sidebarCollapsed);
+    if (chk) chk.checked = sidebarCollapsed;
+    if (activeView === 'dashboard' && appState) {
+      setTimeout(() => drawTrafficChart(appState.dashboard.timeline || []), 240);
+    }
+  }
+
+  function switchSettingsTab(tabName) {
+    document.querySelectorAll('#settingsSubnav .settings-tab').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.stab === tabName);
+    });
+    document.querySelectorAll('#view-settings .settings-panel').forEach((panel) => {
+      panel.classList.toggle('active', panel.id === `stab-${tabName}`);
+    });
+  }
+
+  function fmtCountdown(ms) {
+    const secTotal = Math.max(0, Math.ceil(ms / 1000));
+    const m = Math.floor(secTotal / 60);
+    const s = secTotal % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
 
   function applyThemeUi(theme) {
     const t = theme === 'light' ? 'light' : 'dark';
@@ -90,13 +124,27 @@
   // ---- Render State ----
   function renderAll(state) {
     appState = state;
-    const { config, dashboard, network, systemDnsApplied, serverError, setupServer } = state;
+    const {
+      config,
+      dashboard,
+      network,
+      systemDnsApplied,
+      serverError,
+      setupServer,
+      pausedUntil,
+      ipChangeAlert,
+      securityAlerts,
+    } = state;
     if (config.theme && config.theme !== currentTheme) {
       applyThemeUi(config.theme);
     }
+    if (Boolean(config.sidebarCollapsed) !== sidebarCollapsed) {
+      applySidebarUi(Boolean(config.sidebarCollapsed));
+    }
 
     const running = Boolean(dashboard.status.running);
-    const protectionOn = Boolean(config.protectionEnabled) && running;
+    const isTimedPaused = Boolean(pausedUntil && pausedUntil > Date.now());
+    const protectionOn = Boolean(config.protectionEnabled) && running && !isTimedPaused;
     const wifiOn = Boolean(config.wifiShareEnabled) && running;
     const lanIp = network.primaryIp || '127.0.0.1';
 
@@ -104,21 +152,45 @@
     $('brandIcon').classList.toggle('paused', !protectionOn);
     const statusLabel = !running
       ? 'Máy chủ DNS chưa chạy'
-      : protectionOn
-        ? (wifiOn ? `Đang bảo vệ PC + Wi-Fi (${lanIp})` : 'Đang bảo vệ máy tính này')
-        : 'Đang tạm dừng';
+      : isTimedPaused
+        ? `Tạm dừng (còn ${fmtCountdown(pausedUntil - Date.now())})`
+        : protectionOn
+          ? (wifiOn ? `Đang bảo vệ PC + Wi-Fi (${lanIp})` : 'Đang bảo vệ máy tính này')
+          : 'Đang tạm dừng';
     const subEl = $('sidebarSubStatus');
     subEl.textContent = !running
       ? 'Máy chủ DNS chưa chạy'
-      : protectionOn
-        ? (wifiOn ? 'Đang bảo vệ PC + Wi-Fi' : 'Đang bảo vệ PC')
-        : 'Đang tạm dừng';
+      : isTimedPaused
+        ? `Tạm dừng (${fmtCountdown(pausedUntil - Date.now())})`
+        : protectionOn
+          ? (wifiOn ? 'Đang bảo vệ PC + Wi-Fi' : 'Đang bảo vệ PC')
+          : 'Đang tạm dừng';
     subEl.classList.toggle('paused', !protectionOn);
 
     const tbDot = $('titlebarStatusDot');
     const tbTxt = $('titlebarLiveText');
     if (tbDot) tbDot.classList.toggle('paused', !protectionOn);
     if (tbTxt) tbTxt.textContent = statusLabel;
+
+    // Live countdown ticker when timed pause is active
+    if (pauseCountdownTimer) {
+      clearInterval(pauseCountdownTimer);
+      pauseCountdownTimer = null;
+    }
+    if (isTimedPaused) {
+      pauseCountdownTimer = setInterval(() => {
+        if (!appState || !appState.pausedUntil || appState.pausedUntil <= Date.now()) {
+          clearInterval(pauseCountdownTimer);
+          pauseCountdownTimer = null;
+          return;
+        }
+        const rem = fmtCountdown(appState.pausedUntil - Date.now());
+        const pill = $('pillPauseCountdown');
+        if (pill) pill.textContent = `Tạm dừng • còn ${rem}`;
+        if (tbTxt) tbTxt.textContent = `Tạm dừng (còn ${rem})`;
+        subEl.textContent = `Tạm dừng (${rem})`;
+      }, 1000);
+    }
 
     const wifiPill = $('navWifiPill');
     wifiPill.textContent = wifiOn ? 'Bật' : 'Tắt';
@@ -144,16 +216,39 @@
       primaryAdapter.profileCategory.toLowerCase() === 'public';
     $('bannerPublicNet').classList.toggle('hidden', !showPublicWarn);
 
+    // IP Change Banner
+    const showIpBanner = Boolean(ipChangeAlert && ipChangeAlert.newIp);
+    $('bannerIpChanged').classList.toggle('hidden', !showIpBanner);
+    if (showIpBanner) {
+      $('bannerIpChangedText').textContent = `IP LAN đã đổi từ ${ipChangeAlert.oldIp} → ${ipChangeAlert.newIp}. Hãy cập nhật DNS trên điện thoại hoặc đặt cố định IP (DHCP Reservation) trong router.`;
+    }
+
+    // Phishing Alert Banner
+    const latestPhish = Array.isArray(securityAlerts) && securityAlerts.length > 0 ? securityAlerts[0] : null;
+    $('bannerPhishing').classList.toggle('hidden', !latestPhish);
+    if (latestPhish) {
+      $('bannerPhishingText').textContent = `${latestPhish.deviceName} vừa cố mở "${latestPhish.domain}" lúc ${fmtTime(latestPhish.timestamp)} — đã tự động chặn an toàn.`;
+    }
+
     // Dashboard Hero Cards
-    $('toggleProtection').checked = Boolean(config.protectionEnabled);
+    $('toggleProtection').checked = Boolean(config.protectionEnabled) && !isTimedPaused;
     $('toggleWifiShare').checked = Boolean(config.wifiShareEnabled);
     $('toggleWifiSharePage').checked = Boolean(config.wifiShareEnabled);
 
     $('heroProtectionCard').classList.toggle('active-emerald', protectionOn);
     $('heroShieldIcon').classList.toggle('off', !protectionOn);
-    $('heroProtectionDesc').textContent = protectionOn
-      ? 'Đang chủ động lọc tên miền quảng cáo & trình theo dõi'
-      : 'Bộ lọc quảng cáo đang tạm dừng';
+    $('heroProtectionDesc').textContent = isTimedPaused
+      ? `Đang tạm dừng có hẹn giờ — sẽ tự động bật lại sau ${fmtCountdown(pausedUntil - Date.now())}`
+      : protectionOn
+        ? 'Đang chủ động lọc tên miền quảng cáo & trình theo dõi'
+        : 'Bộ lọc quảng cáo đang tạm dừng';
+
+    $('pillPauseCountdown').classList.toggle('hidden', !isTimedPaused);
+    if (isTimedPaused) {
+      $('pillPauseCountdown').textContent = `Tạm dừng • còn ${fmtCountdown(pausedUntil - Date.now())}`;
+    }
+    $('pauseQuickBar').classList.toggle('hidden', !protectionOn);
+    $('btnResumePause').classList.toggle('hidden', !isTimedPaused);
 
     const winDnsPill = $('pillWinDns');
     const isPointingLocal =
@@ -217,6 +312,14 @@
 
     // Filters View
     renderFiltersView(state);
+
+    // Services & Family Controls View
+    renderServicesView(state);
+
+    // Telegram Remote Control View
+    if (state.telegram) {
+      renderTelegramView(state.telegram, config.telegram || {});
+    }
 
     // Settings View (only sync when user isn't editing text fields)
     if (!settingsDirty) {
@@ -388,27 +491,63 @@
       return;
     }
 
+    const svcNameMap = new Map((state.serviceCatalog || []).map((s) => [s.id, s.name]));
+
     tbody.innerHTML = devices
       .map((d) => {
         const rate = d.totalQueries > 0 ? ((d.blockedQueries / d.totalQueries) * 100).toFixed(1) : '0.0';
         const badge = d.bypassed
           ? '<span class="pill pill-warn">Tạm bỏ qua lọc</span>'
-          : d.active
-            ? '<span class="pill pill-ok">Đang bảo vệ</span>'
-            : '<span class="pill pill-muted">Không hoạt động</span>';
+          : d.scheduleActive && d.rule && d.rule.schedule && d.rule.schedule.mode === 'block_all'
+            ? '<span class="pill pill-danger">Đang khóa (Lịch)</span>'
+            : d.active
+              ? '<span class="pill pill-ok">Đang bảo vệ</span>'
+              : '<span class="pill pill-muted">Chờ kết nối</span>';
+
+        const vendorSub = !d.isLocal && (d.vendor || d.mac)
+          ? `<div class="device-sub">
+               ${d.vendor ? `<span class="vendor-badge">${escapeHtml(d.vendor)}</span>` : ''}
+               ${d.mac ? `<span class="mono small muted">${escapeHtml(d.mac)}</span>` : ''}
+             </div>`
+          : '';
+
+        const ruleTags = [];
+        if (d.rule) {
+          if (d.rule.blockedServices && d.rule.blockedServices.length > 0) {
+            for (const sid of d.rule.blockedServices.slice(0, 3)) {
+              ruleTags.push(`<span class="pill pill-danger">${escapeHtml(svcNameMap.get(sid) || sid)}</span>`);
+            }
+            if (d.rule.blockedServices.length > 3) {
+              ruleTags.push(`<span class="pill pill-muted">+${d.rule.blockedServices.length - 3}</span>`);
+            }
+          }
+          if (d.rule.safeSearch) ruleTags.push('<span class="pill pill-cyan">SafeSearch</span>');
+          if (d.rule.schedule && d.rule.schedule.enabled) {
+            const label = d.rule.schedule.mode === 'block_all' ? 'Khóa mạng' : 'Lịch';
+            ruleTags.push(`<span class="pill ${d.scheduleActive ? 'pill-warn' : 'pill-muted'}">${label} ${escapeHtml(d.rule.schedule.start)}–${escapeHtml(d.rule.schedule.end)}</span>`);
+          }
+        }
+        const ruleHtml = ruleTags.length ? `<div class="rule-mini-pills">${ruleTags.join('')}</div>` : '';
+
         const actions = d.isLocal
-          ? '<span class="muted small">Máy chủ chính</span>'
-          : `<button class="btn btn-ghost btn-xs" data-act="rename-dev" data-ip="${escapeHtml(d.ip)}" data-name="${escapeHtml(d.name)}">Đổi tên</button>
-             <button class="btn ${d.bypassed ? 'btn-primary' : 'btn-secondary'} btn-xs" data-act="bypass-dev" data-ip="${escapeHtml(d.ip)}" data-bypass="${d.bypassed ? '0' : '1'}">${d.bypassed ? 'Bật lọc' : 'Tạm bỏ qua'}</button>`;
+          ? `<button class="btn btn-secondary btn-xs" data-act="rule-dev" data-ip="${escapeHtml(d.ip)}">Quy tắc &amp; Lịch</button>`
+          : `<button class="btn btn-secondary btn-xs" data-act="rule-dev" data-ip="${escapeHtml(d.ip)}">Quy tắc &amp; Lịch</button>
+             <button class="btn btn-ghost btn-xs" data-act="rename-dev" data-ip="${escapeHtml(d.ip)}" data-name="${escapeHtml(d.name)}">Đổi tên</button>
+             <button class="btn ${d.bypassed ? 'btn-primary' : 'btn-ghost'} btn-xs" data-act="bypass-dev" data-ip="${escapeHtml(d.ip)}" data-bypass="${d.bypassed ? '0' : '1'}">${d.bypassed ? 'Bật lọc' : 'Bỏ qua'}</button>
+             <button class="btn btn-danger-ghost btn-xs" data-act="remove-dev" data-ip="${escapeHtml(d.ip)}" data-name="${escapeHtml(d.name)}" title="Xóa thiết bị khỏi danh sách">Xóa</button>`;
         return `
           <tr>
-            <td><strong>${escapeHtml(d.name)}</strong></td>
-            <td class="mono">${escapeHtml(d.ip)}</td>
-            <td>${fmtNum(d.totalQueries)}</td>
-            <td style="color:#fda4af;font-weight:600">${fmtNum(d.blockedQueries)}</td>
-            <td>${rate}%</td>
+            <td>
+              <strong>${escapeHtml(d.name)}</strong>
+              ${vendorSub}
+              ${ruleHtml}
+            </td>
+            <td class="mono tabular">${escapeHtml(d.ip)}</td>
+            <td class="tabular">${fmtNum(d.totalQueries)}</td>
+            <td class="tabular" style="color:var(--danger-text);font-weight:600">${fmtNum(d.blockedQueries)}</td>
+            <td class="tabular">${rate}%</td>
             <td>${badge}</td>
-            <td class="text-right">${actions}</td>
+            <td class="text-right" style="white-space:nowrap">${actions}</td>
           </tr>`;
       })
       .join('');
@@ -457,24 +596,36 @@
       blacklist: 'Blacklist riêng',
       whitelist: 'Whitelist riêng',
       'list-exception': 'Ngoại lệ bộ lọc',
+      phishing: 'Cảnh báo lừa đảo / Mã độc',
+      safesearch: 'Tìm kiếm an toàn (SafeSearch)',
+      'schedule-bedtime': 'Đang trong lịch khóa mạng',
       'self-test': 'Kiểm tra điện thoại',
       cache: 'Bộ nhớ đệm',
       'device-bypass': 'Thiết bị bỏ qua',
       paused: 'Đang tạm dừng',
       clean: 'Hợp lệ',
     };
+    const svcNameMap = new Map(((appState && appState.serviceCatalog) || []).map((s) => [s.id, s.name]));
 
     tbody.innerHTML = queryLogs
       .map((row) => {
         let badge = '<span class="pill pill-ok">Cho phép</span>';
-        if (row.status === 'blocked') badge = '<span class="pill pill-danger">Đã chặn</span>';
+        if (row.reason === 'phishing') badge = '<span class="pill pill-danger">⚠️ Lừa đảo</span>';
+        else if (row.reason === 'schedule-bedtime') badge = '<span class="pill pill-warn">Lịch khóa</span>';
+        else if (row.status === 'safesearch') badge = '<span class="pill pill-cyan">SafeSearch</span>';
+        else if (row.status === 'blocked') badge = '<span class="pill pill-danger">Đã chặn</span>';
         else if (row.status === 'cached') badge = '<span class="pill pill-cyan">Cache</span>';
         else if (row.status === 'bypassed') badge = '<span class="pill pill-warn">Bỏ qua</span>';
         else if (row.status === 'error') badge = '<span class="pill pill-warn">Lỗi DNS</span>';
 
+        let reasonText = reasonMap[row.reason] || row.reason || '';
+        if (row.reason && row.reason.startsWith('service:')) {
+          const sid = row.reason.slice(8);
+          reasonText = `Dịch vụ: ${svcNameMap.get(sid) || sid}`;
+        }
         const ruleHint = row.matchedRule && row.matchedRule !== row.domain
-          ? `${reasonMap[row.reason] || row.reason} (${row.matchedRule})`
-          : (reasonMap[row.reason] || row.reason || '');
+          ? `${reasonText} (${row.matchedRule})`
+          : reasonText;
 
         const actionBtn = row.status === 'blocked'
           ? `<button class="btn btn-ghost btn-xs" data-act="quick-allow" data-domain="${escapeHtml(row.domain)}">Cho phép</button>`
@@ -556,6 +707,253 @@
       : '<div class="muted small">Chưa có tên miền ngoại lệ nào.</div>';
   }
 
+  // ---- Services & Family Controls View ----
+  function renderServicesView(state) {
+    const cfg = state.config || {};
+    const catalog = state.serviceCatalog || [];
+    const globalActive = new Set(cfg.globalBlockedServices || []);
+
+    $('chkGlobalSafeSearch').checked = Boolean(cfg.safeSearchEnabled);
+    $('chkPhishingAlerts').checked = cfg.phishingAlertsEnabled !== false;
+
+    const navPill = $('navServicesPill');
+    const activeCount = globalActive.size + (cfg.safeSearchEnabled ? 1 : 0);
+    if (navPill) {
+      navPill.textContent = String(activeCount);
+      navPill.classList.toggle('hidden', activeCount === 0);
+      navPill.classList.toggle('on', activeCount > 0);
+    }
+    $('globalServiceCountPill').textContent = `${globalActive.size} dịch vụ đang bật`;
+
+    const catTagMap = {
+      security: '<span class="pill pill-danger">Bảo mật</span>',
+      ads: '<span class="pill pill-cyan">Smart TV</span>',
+      family: '<span class="pill pill-warn">Gia đình</span>',
+      social: '<span class="pill pill-muted">Mạng xã hội</span>',
+      entertainment: '<span class="pill pill-muted">Giải trí</span>',
+    };
+
+    $('serviceCardsGrid').innerHTML = catalog
+      .map((svc) => {
+        const on = globalActive.has(svc.id);
+        const activeClass = on ? (svc.category === 'security' ? 'active-security' : 'active') : '';
+        return `
+          <div class="service-card ${activeClass}">
+            <div class="service-card-body">
+              <div class="service-card-title">
+                <span>${escapeHtml(svc.name)}</span>
+                ${catTagMap[svc.category] || ''}
+              </div>
+              <div class="service-card-desc">${escapeHtml(svc.description)}</div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" data-act="toggle-service" data-id="${escapeHtml(svc.id)}" ${on ? 'checked' : ''}>
+              <span class="slider"></span>
+            </label>
+          </div>`;
+      })
+      .join('');
+
+    // Per-device rules list
+    const devices = (state.dashboard && state.dashboard.devices) || [];
+    const svcNameMap = new Map(catalog.map((s) => [s.id, s.name]));
+    const rulesEl = $('deviceRulesList');
+
+    if (!devices.length) {
+      rulesEl.innerHTML = '<div class="empty-state">Chưa ghi nhận thiết bị nào trong mạng.</div>';
+      return;
+    }
+
+    rulesEl.innerHTML = devices
+      .map((d) => {
+        const rule = d.rule;
+        const summaryParts = [];
+        if (rule && rule.blockedServices && rule.blockedServices.length > 0) {
+          summaryParts.push(`Chặn: ${rule.blockedServices.map((id) => svcNameMap.get(id) || id).join(', ')}`);
+        }
+        if (rule && rule.safeSearch) summaryParts.push('SafeSearch bật');
+        if (rule && rule.schedule && rule.schedule.enabled) {
+          const modeLabel = rule.schedule.mode === 'block_all' ? 'Khóa toàn bộ mạng' : 'Chặn dịch vụ đã chọn';
+          summaryParts.push(`Lịch ${rule.schedule.start}–${rule.schedule.end} (${modeLabel})`);
+        }
+        const summary = summaryParts.length > 0
+          ? summaryParts.join(' • ')
+          : 'Đang dùng quy tắc chung của toàn mạng (chưa có quy tắc riêng).';
+
+        return `
+          <div class="source-item">
+            <div class="source-info">
+              <div class="source-title">
+                <span>${escapeHtml(d.name)}</span>
+                <span class="pill pill-muted mono">${escapeHtml(d.ip)}</span>
+                ${d.vendor ? `<span class="vendor-badge">${escapeHtml(d.vendor)}</span>` : ''}
+                ${d.scheduleActive ? '<span class="pill pill-warn">Đang trong giờ lịch</span>' : ''}
+              </div>
+              <div class="source-desc">${escapeHtml(summary)}</div>
+            </div>
+            <div class="source-controls">
+              <button class="btn btn-secondary btn-xs" data-act="rule-dev" data-ip="${escapeHtml(d.ip)}">Cấu hình quy tắc</button>
+              ${d.isLocal ? '' : `<button class="btn btn-danger-ghost btn-xs" data-act="remove-dev" data-ip="${escapeHtml(d.ip)}" data-name="${escapeHtml(d.name)}">Xóa</button>`}
+            </div>
+          </div>`;
+      })
+      .join('');
+  }
+
+  function openDeviceRuleModal(ip) {
+    if (!appState) return;
+    editingRuleIp = ip;
+    const devices = (appState.dashboard && appState.dashboard.devices) || [];
+    const dev = devices.find((d) => d.ip === ip);
+    const rule = (appState.config.deviceRules && appState.config.deviceRules[ip]) || {
+      blockedServices: [],
+      safeSearch: false,
+      schedule: { enabled: false, start: '22:00', end: '06:00', days: [0, 1, 2, 3, 4, 5, 6], mode: 'services' },
+    };
+
+    $('devRuleModalTitle').textContent = `Quy tắc & Lịch: ${dev ? dev.name : ip}`;
+    $('devRuleModalSub').textContent = `IP: ${ip}${dev && dev.vendor ? ` • Hãng: ${dev.vendor}` : ''}`;
+
+    const selectedSet = new Set(rule.blockedServices || []);
+    const catalog = appState.serviceCatalog || [];
+    $('devRuleServiceChips').innerHTML = catalog
+      .map((svc) => `
+        <button type="button" class="svc-pick-btn ${selectedSet.has(svc.id) ? 'selected' : ''}" data-svc-id="${escapeHtml(svc.id)}">
+          ${escapeHtml(svc.name)}
+        </button>`)
+      .join('');
+
+    $('chkDevSafeSearch').checked = Boolean(rule.safeSearch);
+    const sched = rule.schedule || { enabled: false, start: '22:00', end: '06:00', days: [0, 1, 2, 3, 4, 5, 6], mode: 'services' };
+    $('chkDevScheduleEnabled').checked = Boolean(sched.enabled);
+    $('inpDevSchedStart').value = sched.start || '22:00';
+    $('inpDevSchedEnd').value = sched.end || '06:00';
+    $('selDevSchedMode').value = sched.mode === 'block_all' ? 'block_all' : 'services';
+
+    const activeDays = new Set(Array.isArray(sched.days) && sched.days.length ? sched.days.map(Number) : [0, 1, 2, 3, 4, 5, 6]);
+    document.querySelectorAll('#devSchedDays .day-pill').forEach((btn) => {
+      btn.classList.toggle('active', activeDays.has(Number(btn.dataset.day)));
+    });
+    $('devScheduleFields').classList.toggle('disabled', !sched.enabled);
+    $('deviceRuleModal').classList.remove('hidden');
+  }
+
+  // ---- Telegram Remote Control View ----
+  function renderTelegramView(tg, tgCfg = {}) {
+    if (!tg) return;
+    const isRunning = Boolean(tg.enabled && tg.running);
+    const isConnected = Boolean(tg.connected);
+
+    const navPill = $('navTelegramPill');
+    if (navPill) {
+      navPill.textContent = isConnected ? 'Bật' : isRunning ? 'Kết nối' : 'Tắt';
+      navPill.classList.toggle('on', isConnected || isRunning);
+    }
+
+    $('toggleTelegramBot').checked = Boolean(tg.enabled);
+    $('tgHeroCard').classList.toggle('active-cyan', isConnected);
+    $('tgHeroIcon').classList.toggle('off', !isConnected);
+
+    if (isConnected && tg.botInfo) {
+      $('tgHeroTitle').textContent = `Bot @${tg.botInfo.username || tg.botInfo.first_name} đang hoạt động`;
+      $('tgHeroDesc').textContent = 'Đang lắng nghe lệnh điều khiển từ xa an toàn qua Telegram Long Polling.';
+    } else if (tg.lastError) {
+      $('tgHeroTitle').textContent = 'Không thể kết nối Telegram Bot';
+      $('tgHeroDesc').textContent = tg.lastError;
+    } else if (isRunning) {
+      $('tgHeroTitle').textContent = 'Đang kết nối tới Telegram...';
+      $('tgHeroDesc').textContent = 'Đang xác thực Bot Token với máy chủ Telegram.';
+    } else {
+      $('tgHeroTitle').textContent = 'Bot Telegram đang tắt';
+      $('tgHeroDesc').textContent = 'Nhập Bot Token bên dưới và bật công tắc để điều khiển NetShield từ xa trên điện thoại.';
+    }
+
+    const connPill = $('tgConnPill');
+    connPill.textContent = isConnected ? 'Đã kết nối ✓' : tg.lastError ? 'Lỗi kết nối' : 'Chưa kết nối';
+    connPill.className = `pill ${isConnected ? 'pill-ok' : tg.lastError ? 'pill-danger' : 'pill-muted'}`;
+
+    const users = tg.allowedUsers || [];
+    $('tgUsersCountPill').textContent = `${users.length} tài khoản được phép`;
+
+    if (!telegramTokenDirty && tgCfg && typeof tgCfg.botToken === 'string') {
+      $('inpTgToken').value = tgCfg.botToken;
+    }
+
+    $('chkTgNotifyPhish').checked = tg.notifyPhishing !== false;
+    $('chkTgNotifyIp').checked = tg.notifyIpChange !== false;
+    $('chkTgNotifyNewDev').checked = Boolean(tg.notifyNewDevice);
+
+    // Pairing code countdown
+    const pairBox = $('tgPairCodeBox');
+    if (pairCountdownTimer) {
+      clearInterval(pairCountdownTimer);
+      pairCountdownTimer = null;
+    }
+    if (tg.pairingCode && tg.pairingCode.expiresAt > Date.now()) {
+      pairBox.classList.remove('hidden');
+      $('tgPairCmdText').textContent = `/pair ${tg.pairingCode.code}`;
+      const updatePairTimer = () => {
+        const rem = tg.pairingCode.expiresAt - Date.now();
+        if (rem <= 0) {
+          pairBox.classList.add('hidden');
+          clearInterval(pairCountdownTimer);
+          pairCountdownTimer = null;
+          return;
+        }
+        $('tgPairTimer').textContent = fmtCountdown(rem);
+      };
+      updatePairTimer();
+      pairCountdownTimer = setInterval(updatePairTimer, 1000);
+    } else {
+      pairBox.classList.add('hidden');
+    }
+
+    // Allowed users list
+    const usersEl = $('tgAllowedUsersList');
+    if (!users.length) {
+      usersEl.innerHTML = '<div class="empty-state" style="padding:18px 10px;">Chưa có tài khoản Telegram nào được cấp quyền. Nhấn <strong>Tạo mã ghép nối</strong> để kết nối nhanh.</div>';
+    } else {
+      usersEl.innerHTML = users
+        .map(
+          (u) => `
+          <div class="source-item" style="padding:10px 12px;">
+            <div class="source-info">
+              <div class="source-title">
+                <span>${escapeHtml(u.name || 'Người dùng')}</span>
+                ${u.username ? `<span class="pill pill-cyan">@${escapeHtml(u.username)}</span>` : ''}
+              </div>
+              <div class="source-meta">
+                <span class="mono">Chat ID: ${escapeHtml(u.chatId)}</span>
+              </div>
+            </div>
+            <div class="source-controls">
+              <button class="btn btn-danger-ghost btn-xs" data-act="tg-del-user" data-chat-id="${escapeHtml(u.chatId)}">Gỡ quyền</button>
+            </div>
+          </div>`
+        )
+        .join('');
+    }
+
+    // Activity Log
+    const logBody = $('tgActivityLogBody');
+    const logs = tg.activityLog || [];
+    if (!logs.length) {
+      logBody.innerHTML = '<tr><td colspan="4" class="empty-cell">Chưa có hoạt động Telegram nào.</td></tr>';
+    } else {
+      logBody.innerHTML = logs
+        .map(
+          (row) => `
+          <tr>
+            <td class="mono small muted">${fmtTime(row.timestamp)}</td>
+            <td class="small">${escapeHtml(row.from || 'Hệ thống')}${row.chatId ? ` <span class="muted mono">(${escapeHtml(row.chatId)})</span>` : ''}</td>
+            <td class="mono small">${escapeHtml(row.command)}</td>
+            <td><span class="pill ${row.ok ? 'pill-ok' : 'pill-danger'}">${escapeHtml(row.result)}</span></td>
+          </tr>`
+        )
+        .join('');
+    }
+  }
+
   // ---- Settings View ----
   function renderSettingsView(state) {
     const cfg = state.config;
@@ -570,7 +968,9 @@
     $('chkAutoWinDns').checked = Boolean(cfg.autoSetWindowsDns);
     $('chkBlockIpv6').checked = Boolean(cfg.blockIpv6Leak);
     $('chkAutoFirewall').checked = Boolean(cfg.autoManageFirewall);
+    $('chkAutoStartWin').checked = Boolean(state.autoStartEnabled);
     $('chkMinimizeTray').checked = Boolean(cfg.minimizeToTrayOnClose);
+    $('chkSidebarCollapsed').checked = Boolean(cfg.sidebarCollapsed);
     $('chkAutoUpdate').checked = Boolean(cfg.autoUpdateLists);
     $('chkAutoAppUpdate').checked = cfg.autoCheckAppUpdates !== false;
     $('inpGithubToken').value = cfg.githubToken || '';
@@ -603,6 +1003,8 @@
 
     const hasNew = u.status === 'available' || u.status === 'downloading' || u.status === 'downloaded';
     if (navDot) navDot.classList.toggle('hidden', !hasNew);
+    const subDot = $('settingsUpdateDot');
+    if (subDot) subDot.classList.toggle('hidden', !hasNew);
 
     btnCheck.disabled = u.status === 'checking' || u.status === 'downloading';
     btnCheck.textContent = u.status === 'checking' ? 'Đang kiểm tra...' : 'Kiểm tra cập nhật';
@@ -683,6 +1085,36 @@
       });
     });
 
+    // Collapsible Sidebar toggle (Titlebar button + Settings switch)
+    const toggleSidebarCollapse = async (nextCollapsed) => {
+      applySidebarUi(nextCollapsed);
+      await api.updateSettings({ sidebarCollapsed: nextCollapsed });
+    };
+    $('btnToggleSidebar').addEventListener('click', () => toggleSidebarCollapse(!sidebarCollapsed));
+    $('chkSidebarCollapsed').addEventListener('change', (e) => toggleSidebarCollapse(e.target.checked));
+
+    // Settings grouped sub-tabs
+    document.querySelectorAll('#settingsSubnav .settings-tab').forEach((btn) => {
+      btn.addEventListener('click', () => switchSettingsTab(btn.dataset.stab));
+    });
+
+    // Grouped sub-tabs for Filters, Services, and Telegram views
+    ['view-filters', 'view-services', 'view-telegram'].forEach((viewId) => {
+      const section = $(viewId);
+      if (!section) return;
+      section.querySelectorAll('.subnav .subnav-tab').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const target = btn.dataset.subtab;
+          section.querySelectorAll('.subnav .subnav-tab').forEach((b) => {
+            b.classList.toggle('active', b === btn);
+          });
+          section.querySelectorAll('.subnav-panel').forEach((p) => {
+            p.classList.toggle('active', p.dataset.subpanel === target);
+          });
+        });
+      });
+    });
+
     // Sidebar navigation
     document.querySelectorAll('.nav-item').forEach((btn) => {
       btn.addEventListener('click', () => switchView(btn.dataset.view));
@@ -727,7 +1159,7 @@
       }
     });
 
-    // Core protection & Wi-Fi sharing switches
+    // Core protection, timed pause & Wi-Fi sharing switches
     $('toggleProtection').addEventListener('change', async (e) => {
       const enabled = e.target.checked;
       try {
@@ -738,6 +1170,30 @@
         showToast(err.message, 'err');
       }
     });
+
+    document.querySelectorAll('[data-pause-min]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const mins = Number(btn.dataset.pauseMin) || 5;
+        const s = await api.pauseProtectionFor(mins);
+        renderAll(s);
+        showToast(`Đã tạm dừng lọc quảng cáo trong ${mins} phút.`);
+      });
+    });
+
+    $('btnResumePause').addEventListener('click', async () => {
+      const s = await api.resumeTimedPause();
+      renderAll(s);
+      showToast('Đã bật lại bảo vệ DNS ngay lập tức.');
+    });
+
+    $('btnCopyNewIp').addEventListener('click', async () => {
+      const newIp = appState && appState.ipChangeAlert && appState.ipChangeAlert.newIp;
+      if (!newIp) return;
+      await api.copyText(newIp);
+      showToast(`Đã sao chép IP mới: ${newIp}`);
+    });
+    $('btnDismissIpAlert').addEventListener('click', () => api.dismissIpAlert());
+    $('btnDismissPhishing').addEventListener('click', () => api.clearSecurityAlerts());
 
     const handleWifiToggle = async (e) => {
       const enabled = e.target.checked;
@@ -774,13 +1230,14 @@
       showToast('Đã sao chép đường dẫn trang hướng dẫn.');
     });
 
-    // Phone OS Guide Tabs
+    // Phone & Smart TV OS Guide Tabs
     document.querySelectorAll('#view-wifi .seg-tab[data-os]').forEach((tab) => {
       tab.addEventListener('click', () => {
         document.querySelectorAll('#view-wifi .seg-tab[data-os]').forEach((t) => t.classList.remove('active'));
         tab.classList.add('active');
         $('osGuideIos').classList.toggle('hidden', tab.dataset.os !== 'ios');
         $('osGuideAndroid').classList.toggle('hidden', tab.dataset.os !== 'android');
+        $('osGuideTv').classList.toggle('hidden', tab.dataset.os !== 'tv');
       });
     });
 
@@ -790,7 +1247,9 @@
       if (!btn) return;
       const act = btn.dataset.act;
       const ip = btn.dataset.ip;
-      if (act === 'rename-dev') {
+      if (act === 'rule-dev') {
+        openDeviceRuleModal(ip);
+      } else if (act === 'rename-dev') {
         renamingIp = ip;
         $('renameModalIp').textContent = `Địa chỉ IP: ${ip}`;
         const existing = (appState && appState.config.deviceAliases && appState.config.deviceAliases[ip]) || '';
@@ -801,7 +1260,101 @@
         const bypass = btn.dataset.bypass === '1';
         await api.setDeviceBypass(ip, bypass);
         showToast(bypass ? `Đã tạm bỏ qua lọc cho ${ip}.` : `Đã bật lại bộ lọc cho ${ip}.`);
+      } else if (act === 'remove-dev') {
+        const name = btn.dataset.name || ip;
+        if (!window.confirm(`Bạn có chắc muốn xóa thiết bị "${name}" (${ip}) khỏi danh sách cùng toàn bộ quy tắc riêng của nó?`)) {
+          return;
+        }
+        try {
+          await api.removeDevice(ip);
+          showToast(`Đã xóa thiết bị "${name}" khỏi danh sách.`);
+        } catch (err) {
+          showToast(err.message, 'err');
+        }
       }
+    });
+
+    // Services & Family Controls events
+    $('btnGoWifiDevices').addEventListener('click', () => switchView('wifi'));
+    $('chkGlobalSafeSearch').addEventListener('change', async (e) => {
+      await api.setSafeSearch(e.target.checked);
+      showToast(e.target.checked ? 'Đã bật Tìm kiếm an toàn (SafeSearch) toàn mạng.' : 'Đã tắt SafeSearch toàn mạng.');
+    });
+    $('chkPhishingAlerts').addEventListener('change', async (e) => {
+      await api.updateSettings({ phishingAlertsEnabled: e.target.checked });
+      showToast(e.target.checked ? 'Đã bật cảnh báo nổi khi chặn lừa đảo.' : 'Đã tắt cảnh báo nổi lừa đảo.');
+    });
+    $('serviceCardsGrid').addEventListener('change', async (e) => {
+      const inp = e.target.closest('input[data-act="toggle-service"]');
+      if (!inp) return;
+      await api.toggleService(inp.dataset.id, inp.checked);
+      showToast(inp.checked ? 'Đã bật chặn dịch vụ.' : 'Đã tắt chặn dịch vụ.');
+    });
+    $('deviceRulesList').addEventListener('click', async (e) => {
+      const btn = e.target.closest('button[data-act]');
+      if (!btn) return;
+      if (btn.dataset.act === 'rule-dev') {
+        openDeviceRuleModal(btn.dataset.ip);
+      } else if (btn.dataset.act === 'remove-dev') {
+        const ip = btn.dataset.ip;
+        const name = btn.dataset.name || ip;
+        if (!window.confirm(`Bạn có chắc muốn xóa thiết bị "${name}" (${ip}) khỏi danh sách cùng toàn bộ quy tắc riêng của nó?`)) {
+          return;
+        }
+        try {
+          await api.removeDevice(ip);
+          showToast(`Đã xóa thiết bị "${name}" khỏi danh sách.`);
+        } catch (err) {
+          showToast(err.message, 'err');
+        }
+      }
+    });
+
+    // Device Rule & Schedule Modal events
+    $('devRuleServiceChips').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-svc-id]');
+      if (btn) btn.classList.toggle('selected');
+    });
+    $('chkDevScheduleEnabled').addEventListener('change', (e) => {
+      $('devScheduleFields').classList.toggle('disabled', !e.target.checked);
+    });
+    $('devSchedDays').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-day]');
+      if (btn) btn.classList.toggle('active');
+    });
+    $('btnDevRuleCancel').addEventListener('click', () => {
+      $('deviceRuleModal').classList.add('hidden');
+      editingRuleIp = null;
+    });
+    $('btnDevRuleClear').addEventListener('click', async () => {
+      if (!editingRuleIp) return;
+      await api.updateDeviceRule(editingRuleIp, null);
+      $('deviceRuleModal').classList.add('hidden');
+      editingRuleIp = null;
+      showToast('Đã xóa quy tắc riêng của thiết bị.');
+    });
+    $('btnDevRuleSave').addEventListener('click', async () => {
+      if (!editingRuleIp) return;
+      const blockedServices = [...document.querySelectorAll('#devRuleServiceChips .svc-pick-btn.selected')]
+        .map((b) => b.dataset.svcId);
+      const days = [...document.querySelectorAll('#devSchedDays .day-pill.active')]
+        .map((b) => Number(b.dataset.day));
+
+      const rule = {
+        blockedServices,
+        safeSearch: $('chkDevSafeSearch').checked,
+        schedule: {
+          enabled: $('chkDevScheduleEnabled').checked,
+          start: $('inpDevSchedStart').value || '22:00',
+          end: $('inpDevSchedEnd').value || '06:00',
+          mode: $('selDevSchedMode').value || 'services',
+          days: days.length ? days : [0, 1, 2, 3, 4, 5, 6],
+        },
+      };
+      await api.updateDeviceRule(editingRuleIp, rule);
+      $('deviceRuleModal').classList.add('hidden');
+      editingRuleIp = null;
+      showToast('Đã lưu quy tắc & lịch chặn cho thiết bị!');
     });
 
     $('btnRenameCancel').addEventListener('click', () => {
@@ -987,6 +1540,117 @@
       showToast(`Đã xóa "${btn.dataset.domain}" khỏi Whitelist.`);
     });
 
+    // Telegram Remote Control events
+    $('inpTgToken').addEventListener('input', () => { telegramTokenDirty = true; });
+    $('btnToggleTgTokenVis').addEventListener('click', () => {
+      const inp = $('inpTgToken');
+      const isPwd = inp.type === 'password';
+      inp.type = isPwd ? 'text' : 'password';
+      $('btnToggleTgTokenVis').textContent = isPwd ? 'Ẩn' : 'Hiện';
+    });
+
+    $('btnSaveTgToken').addEventListener('click', async () => {
+      const token = $('inpTgToken').value.trim();
+      if (!token) {
+        showToast('Vui lòng nhập Telegram Bot Token.', 'err');
+        return;
+      }
+      try {
+        $('btnSaveTgToken').disabled = true;
+        telegramTokenDirty = false;
+        const st = await api.saveTelegramConfig({ botToken: token, enabled: true });
+        renderTelegramView(st, { botToken: token });
+        showToast(`Đã kết nối thành công với Bot @${(st.botInfo && st.botInfo.username) || 'Telegram'}!`);
+      } catch (err) {
+        showToast(`Không kết nối được Bot: ${err.message}`, 'err');
+      } finally {
+        $('btnSaveTgToken').disabled = false;
+      }
+    });
+
+    $('toggleTelegramBot').addEventListener('change', async (e) => {
+      const want = e.target.checked;
+      const token = $('inpTgToken').value.trim();
+      if (want && !token) {
+        e.target.checked = false;
+        showToast('Hãy nhập Telegram Bot Token trước khi bật Bot.', 'err');
+        return;
+      }
+      try {
+        telegramTokenDirty = false;
+        const st = await api.saveTelegramConfig({ enabled: want, botToken: token });
+        renderTelegramView(st, { botToken: token });
+        showToast(want ? 'Đã bật điều khiển từ xa qua Telegram!' : 'Đã tắt Bot Telegram.');
+      } catch (err) {
+        e.target.checked = false;
+        showToast(`Lỗi khởi động Bot: ${err.message}`, 'err');
+      }
+    });
+
+    $('btnTgTestConn').addEventListener('click', async () => {
+      const token = $('inpTgToken').value.trim();
+      try {
+        const res = await api.testTelegramToken(token);
+        showToast(`Kết nối hợp lệ! Bot: @${res.botInfo.username} (${res.botInfo.first_name})`);
+      } catch (err) {
+        showToast(`Token không hợp lệ: ${err.message}`, 'err');
+      }
+    });
+
+    $('btnTgSendTest').addEventListener('click', async () => {
+      try {
+        const res = await api.sendTelegramTest();
+        showToast(`Đã gửi tin nhắn thử tới ${res.sent} tài khoản Telegram!`);
+      } catch (err) {
+        showToast(err.message, 'err');
+      }
+    });
+
+    $('btnTgGenPair').addEventListener('click', async () => {
+      const pair = await api.generateTelegramPairCode();
+      showToast(`Đã tạo mã ghép nối: /pair ${pair.code} (hết hạn sau 5 phút).`);
+    });
+
+    $('btnCopyPairCmd').addEventListener('click', async () => {
+      const cmd = $('tgPairCmdText').textContent;
+      await api.copyText(cmd);
+      showToast(`Đã sao chép lệnh "${cmd}"!`);
+    });
+
+    $('btnTgAddManualUser').addEventListener('click', async () => {
+      const chatId = $('inpTgManualChatId').value.trim();
+      const name = $('inpTgManualName').value.trim();
+      try {
+        await api.addTelegramUser(chatId, name);
+        $('inpTgManualChatId').value = '';
+        $('inpTgManualName').value = '';
+        showToast('Đã thêm tài khoản Telegram được phép điều khiển.');
+      } catch (err) {
+        showToast(err.message, 'err');
+      }
+    });
+
+    $('tgAllowedUsersList').addEventListener('click', async (e) => {
+      const btn = e.target.closest('button[data-act="tg-del-user"]');
+      if (!btn) return;
+      await api.removeTelegramUser(btn.dataset.chatId);
+      showToast('Đã gỡ quyền điều khiển của tài khoản Telegram.');
+    });
+
+    const tgNotifyToggle = (id, key) => {
+      $(id).addEventListener('change', async (e) => {
+        try {
+          await api.saveTelegramConfig({ [key]: e.target.checked });
+          showToast('Đã lưu tùy chọn thông báo Telegram.');
+        } catch (err) {
+          showToast(err.message, 'err');
+        }
+      });
+    };
+    tgNotifyToggle('chkTgNotifyPhish', 'notifyPhishing');
+    tgNotifyToggle('chkTgNotifyIp', 'notifyIpChange');
+    tgNotifyToggle('chkTgNotifyNewDev', 'notifyNewDevice');
+
     // Settings
     $('selUpstreamPreset').addEventListener('change', (e) => {
       settingsDirty = true;
@@ -1034,6 +1698,37 @@
     instantToggle('chkMinimizeTray', 'minimizeToTrayOnClose');
     instantToggle('chkAutoUpdate', 'autoUpdateLists');
     instantToggle('chkAutoAppUpdate', 'autoCheckAppUpdates');
+
+    // Auto-start with Windows (Task Scheduler - no UAC)
+    $('chkAutoStartWin').addEventListener('change', async (e) => {
+      const want = e.target.checked;
+      try {
+        await api.setAutoStart(want);
+        showToast(want ? 'Đã bật tự khởi động cùng Windows (không hỏi UAC).' : 'Đã tắt tự khởi động cùng Windows.');
+      } catch (err) {
+        e.target.checked = !want;
+        showToast(err.message, 'err');
+      }
+    });
+
+    // Export / Import Config Backup
+    $('btnExportConfig').addEventListener('click', async () => {
+      try {
+        const res = await api.exportConfig();
+        if (res && res.ok) showToast('Đã xuất sao lưu cấu hình thành công!');
+      } catch (err) {
+        showToast(`Lỗi xuất cấu hình: ${err.message}`, 'err');
+      }
+    });
+
+    $('btnImportConfig').addEventListener('click', async () => {
+      try {
+        const res = await api.importConfig();
+        if (res && res.ok) showToast('Đã khôi phục cấu hình từ tệp sao lưu!');
+      } catch (err) {
+        showToast(`Lỗi nhập cấu hình: ${err.message}`, 'err');
+      }
+    });
 
     // App Updater actions
     $('btnCheckUpdate').addEventListener('click', async () => {
@@ -1143,6 +1838,15 @@
     api.onAppUpdateState((uState) => {
       if (appState) appState.updater = uState;
       renderUpdaterState(uState);
+    });
+
+    api.onSecurityAlert((alert) => {
+      showToast(`⚠️ Đã chặn trang lừa đảo "${alert.domain}" trên ${alert.deviceName}`, 'err');
+    });
+
+    api.onTelegramState((tgState) => {
+      if (appState) appState.telegram = tgState;
+      renderTelegramView(tgState, appState && appState.config ? appState.config.telegram : {});
     });
 
     const initialState = await api.getState();

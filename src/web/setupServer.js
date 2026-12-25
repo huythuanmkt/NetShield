@@ -184,6 +184,7 @@ function renderMobileSetupPage({ serverIp, dnsPort, setupPort, ssid, protectionE
       <div class="tabs">
         <div class="tab active" id="tabIos" onclick="switchOs('ios')">iPhone / iPad</div>
         <div class="tab" id="tabAndroid" onclick="switchOs('android')">Android</div>
+        <div class="tab" id="tabTv" onclick="switchOs('tv')">Smart TV</div>
       </div>
 
       <div id="guideIos">
@@ -204,6 +205,15 @@ function renderMobileSetupPage({ serverIp, dnsPort, setupPort, ssid, protectionE
           <li>Tại mục <strong>DNS 1</strong>, nhập <code>${safeIp}</code> (xóa trống DNS 2 hoặc nhập lại <code>${safeIp}</code>) → nhấn <strong>Lưu</strong>.</li>
         </ol>
         <div class="tip">💡 Quan trọng trên Android: Vào <strong>Cài đặt → Mạng → DNS riêng tư (Private DNS)</strong> và chọn <strong>Tắt (Off)</strong> để điện thoại ưu tiên bộ lọc Wi-Fi này.</div>
+      </div>
+
+      <div id="guideTv" class="hidden">
+        <ol class="steps">
+          <li><strong>Samsung TV:</strong> Cài đặt → Tổng quát → Mạng → Trạng thái mạng → Cài đặt IP → Cài đặt DNS: <strong>Nhập thủ công</strong> → nhập <code>${safeIp}</code>.</li>
+          <li><strong>LG WebOS TV:</strong> Cài đặt → Mạng → Kết nối Wi-Fi → Chỉnh sửa → bỏ chọn <em>Tự động</em> → nhập Máy chủ DNS: <code>${safeIp}</code>.</li>
+          <li><strong>Android TV / Google TV:</strong> Cài đặt → Mạng &amp; Internet → chọn Wi-Fi → Cài đặt IP → <strong>Tĩnh (Static)</strong> → nhập DNS 1: <code>${safeIp}</code>.</li>
+        </ol>
+        <div class="tip">💡 Nhớ bật mục <strong>Chặn quảng cáo Smart TV</strong> trong tab <em>Dịch vụ &amp; Gia đình</em> trên máy tính để lọc quảng cáo màn hình chính của TV.</div>
       </div>
     </div>
 
@@ -231,8 +241,10 @@ function renderMobileSetupPage({ serverIp, dnsPort, setupPort, ssid, protectionE
     function switchOs(os) {
       document.getElementById('tabIos').classList.toggle('active', os === 'ios');
       document.getElementById('tabAndroid').classList.toggle('active', os === 'android');
+      document.getElementById('tabTv').classList.toggle('active', os === 'tv');
       document.getElementById('guideIos').classList.toggle('hidden', os !== 'ios');
       document.getElementById('guideAndroid').classList.toggle('hidden', os !== 'android');
+      document.getElementById('guideTv').classList.toggle('hidden', os !== 'tv');
     }
 
     function copyIp() {

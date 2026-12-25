@@ -7,8 +7,10 @@ contextBridge.exposeInMainWorld('netshield', {
   getState: () => ipcRenderer.invoke('app:getState'),
   refreshNetwork: () => ipcRenderer.invoke('network:refresh'),
 
-  // Core toggles
+  // Core toggles & timed pause
   setProtection: (enabled) => ipcRenderer.invoke('dns:setProtection', enabled),
+  pauseProtectionFor: (minutes) => ipcRenderer.invoke('dns:pauseFor', minutes),
+  resumeTimedPause: () => ipcRenderer.invoke('dns:resumePause'),
   setWifiShare: (enabled) => ipcRenderer.invoke('dns:setWifiShare', enabled),
   restartDnsServer: () => ipcRenderer.invoke('dns:restart'),
 
@@ -18,7 +20,18 @@ contextBridge.exposeInMainWorld('netshield', {
   restoreWindowsDns: () => ipcRenderer.invoke('system:restoreWindowsDns'),
   flushDnsCache: () => ipcRenderer.invoke('system:flushDnsCache'),
   setNetworkPrivate: (ifIndex) => ipcRenderer.invoke('system:setNetworkPrivate', ifIndex),
+  setAutoStart: (enabled) => ipcRenderer.invoke('system:setAutoStart', enabled),
+  dismissIpAlert: () => ipcRenderer.invoke('network:dismissIpAlert'),
   copyText: (text) => ipcRenderer.invoke('system:copyText', text),
+
+  // Backup / Restore
+  exportConfig: () => ipcRenderer.invoke('config:export'),
+  importConfig: () => ipcRenderer.invoke('config:import'),
+
+  // Services, Family Controls & Security
+  toggleService: (serviceId, enabled) => ipcRenderer.invoke('services:toggle', serviceId, enabled),
+  setSafeSearch: (enabled) => ipcRenderer.invoke('services:setSafeSearch', enabled),
+  clearSecurityAlerts: () => ipcRenderer.invoke('security:clearAlerts'),
 
   // Query logs & stats
   getQueryLog: (filters) => ipcRenderer.invoke('dns:getQueryLog', filters),
@@ -28,6 +41,8 @@ contextBridge.exposeInMainWorld('netshield', {
   // Devices
   renameDevice: (ip, alias) => ipcRenderer.invoke('device:rename', ip, alias),
   setDeviceBypass: (ip, bypassed) => ipcRenderer.invoke('device:setBypass', ip, bypassed),
+  updateDeviceRule: (ip, rule) => ipcRenderer.invoke('device:updateRule', ip, rule),
+  removeDevice: (ip) => ipcRenderer.invoke('device:remove', ip),
 
   // Filter rules & blocklists
   testDomain: (domain) => ipcRenderer.invoke('filter:testDomain', domain),
@@ -55,6 +70,14 @@ contextBridge.exposeInMainWorld('netshield', {
   cancelUpdateDownload: () => ipcRenderer.invoke('update:cancel'),
   installUpdate: () => ipcRenderer.invoke('update:install'),
 
+  // Telegram Remote Control
+  saveTelegramConfig: (patch) => ipcRenderer.invoke('telegram:saveConfig', patch),
+  testTelegramToken: (token) => ipcRenderer.invoke('telegram:testToken', token),
+  generateTelegramPairCode: () => ipcRenderer.invoke('telegram:generatePairCode'),
+  addTelegramUser: (chatId, name) => ipcRenderer.invoke('telegram:addUser', chatId, name),
+  removeTelegramUser: (chatId) => ipcRenderer.invoke('telegram:removeUser', chatId),
+  sendTelegramTest: () => ipcRenderer.invoke('telegram:sendTest'),
+
   // Real-time event subscriptions
   onStateUpdate: (cb) => {
     const handler = (_e, data) => cb(data);
@@ -75,5 +98,15 @@ contextBridge.exposeInMainWorld('netshield', {
     const handler = (_e, info) => cb(info);
     ipcRenderer.on('update:state', handler);
     return () => ipcRenderer.removeListener('update:state', handler);
+  },
+  onSecurityAlert: (cb) => {
+    const handler = (_e, alert) => cb(alert);
+    ipcRenderer.on('security:alert', handler);
+    return () => ipcRenderer.removeListener('security:alert', handler);
+  },
+  onTelegramState: (cb) => {
+    const handler = (_e, st) => cb(st);
+    ipcRenderer.on('telegram:state', handler);
+    return () => ipcRenderer.removeListener('telegram:state', handler);
   },
 });

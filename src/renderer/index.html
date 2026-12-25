@@ -12,6 +12,12 @@
   <!-- Modern Frameless Titlebar (Windows 11 Overlay) -->
   <header class="titlebar">
     <div class="titlebar-left">
+      <button class="sidebar-toggle-btn" id="btnToggleSidebar" title="Thu gọn / Mở rộng thanh bên">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="18" height="18" rx="3"/>
+          <line x1="9" y1="3" x2="9" y2="21"/>
+        </svg>
+      </button>
       <span class="titlebar-dot" id="titlebarStatusDot"></span>
       <span class="titlebar-title">NetShield DNS</span>
       <span class="titlebar-sep">/</span>
@@ -33,7 +39,7 @@
 
   <div class="app-shell">
     <!-- Sidebar Navigation -->
-    <aside class="sidebar">
+    <aside class="sidebar" id="sidebar">
       <div class="brand">
         <div class="brand-icon" id="brandIcon">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
@@ -48,31 +54,43 @@
       </div>
 
       <nav class="nav">
-        <button class="nav-item active" data-view="dashboard">
+        <button class="nav-item active" data-view="dashboard" title="Tổng quan">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>
-          <span>Tổng quan</span>
+          <span class="nav-label">Tổng quan</span>
         </button>
 
-        <button class="nav-item" data-view="wifi">
+        <button class="nav-item" data-view="wifi" title="Chia sẻ Wi-Fi">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1" fill="currentColor"/></svg>
-          <span>Chia sẻ Wi-Fi</span>
+          <span class="nav-label">Chia sẻ Wi-Fi</span>
           <span class="nav-pill" id="navWifiPill">Tắt</span>
         </button>
 
-        <button class="nav-item" data-view="logs">
+        <button class="nav-item" data-view="logs" title="Nhật ký DNS">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
-          <span>Nhật ký DNS</span>
+          <span class="nav-label">Nhật ký DNS</span>
           <span class="nav-count tabular" id="navBlockedBadge">0</span>
         </button>
 
-        <button class="nav-item" data-view="filters">
+        <button class="nav-item" data-view="filters" title="Bộ lọc quảng cáo">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
-          <span>Bộ lọc &amp; Luật</span>
+          <span class="nav-label">Bộ lọc quảng cáo</span>
         </button>
 
-        <button class="nav-item" data-view="settings">
+        <button class="nav-item" data-view="services" title="Dịch vụ & Gia đình">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>
+          <span class="nav-label">Dịch vụ &amp; Gia đình</span>
+          <span class="nav-pill hidden" id="navServicesPill">0</span>
+        </button>
+
+        <button class="nav-item" data-view="telegram" title="Điều khiển từ xa qua Telegram Bot">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/></svg>
+          <span class="nav-label">Telegram Bot</span>
+          <span class="nav-pill" id="navTelegramPill">Tắt</span>
+        </button>
+
+        <button class="nav-item" data-view="settings" title="Cài đặt">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-          <span>Cài đặt</span>
+          <span class="nav-label">Cài đặt</span>
           <span class="nav-update-dot hidden" id="navUpdateDot" title="Có bản cập nhật mới"></span>
         </button>
       </nav>
@@ -89,8 +107,14 @@
           </div>
         </div>
         <div class="sidebar-actions">
-          <button class="btn btn-ghost btn-sm" id="btnHideTray" title="Thu gọn xuống khay hệ thống">Thu khay</button>
-          <button class="btn btn-danger-ghost btn-sm" id="btnQuitApp" title="Khôi phục DNS gốc và thoát hoàn toàn">Thoát</button>
+          <button class="btn btn-ghost btn-sm" id="btnHideTray" title="Thu gọn xuống khay hệ thống">
+            <svg class="btn-icon-only" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+            <span class="btn-label">Thu khay</span>
+          </button>
+          <button class="btn btn-danger-ghost btn-sm" id="btnQuitApp" title="Khôi phục DNS gốc và thoát hoàn toàn">
+            <svg class="btn-icon-only" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+            <span class="btn-label">Thoát</span>
+          </button>
         </div>
       </div>
     </aside>
@@ -120,6 +144,25 @@
           <span>Windows Firewall mặc định chặn kết nối LAN ở chế độ Công cộng. Hãy chuyển mạng sang <em>Riêng tư (Private)</em> để điện thoại kết nối được bộ lọc.</span>
         </div>
         <button class="btn btn-cyan btn-sm" id="btnSetNetPrivate">Chuyển sang Riêng tư</button>
+      </div>
+
+      <div id="bannerIpChanged" class="banner banner-warn hidden">
+        <div class="banner-body">
+          <strong>Địa chỉ IP LAN của máy tính vừa thay đổi!</strong>
+          <span id="bannerIpChangedText">IP đã đổi. Hãy cập nhật DNS mới trên điện thoại hoặc cố định IP (DHCP Reservation) trên router.</span>
+        </div>
+        <div class="banner-actions">
+          <button class="btn btn-warn btn-sm" id="btnCopyNewIp">Sao chép IP mới</button>
+          <button class="btn btn-ghost btn-sm" id="btnDismissIpAlert">Đã hiểu</button>
+        </div>
+      </div>
+
+      <div id="bannerPhishing" class="banner banner-danger hidden">
+        <div class="banner-body">
+          <strong>⚠️ Cảnh báo an toàn: NetShield vừa chặn trang web lừa đảo!</strong>
+          <span id="bannerPhishingText"></span>
+        </div>
+        <button class="btn btn-danger btn-sm" id="btnDismissPhishing">Đã xem</button>
       </div>
 
       <!-- VIEW 1: DASHBOARD -->
@@ -154,8 +197,18 @@
               <div class="status-pills">
                 <span class="pill" id="pillWinDns">DNS Windows: Chưa áp dụng</span>
                 <span class="pill pill-muted tabular" id="pillRuleCount">0 luật chặn</span>
+                <span class="pill pill-warn tabular hidden" id="pillPauseCountdown">Tạm dừng • 05:00</span>
               </div>
-              <button class="btn btn-ghost btn-xs hidden" id="btnQuickApplyWinDns">Áp dụng DNS Windows</button>
+              <div class="hero-quick-actions">
+                <div class="pause-bar" id="pauseQuickBar">
+                  <span class="muted small">Tạm dừng:</span>
+                  <button class="btn btn-ghost btn-xs" data-pause-min="5">5p</button>
+                  <button class="btn btn-ghost btn-xs" data-pause-min="15">15p</button>
+                  <button class="btn btn-ghost btn-xs" data-pause-min="30">30p</button>
+                </div>
+                <button class="btn btn-accent btn-xs hidden" id="btnResumePause">Bật lại ngay</button>
+                <button class="btn btn-ghost btn-xs hidden" id="btnQuickApplyWinDns">Áp dụng DNS</button>
+              </div>
             </div>
           </div>
 
@@ -309,6 +362,7 @@
               <div class="seg-tabs">
                 <button class="seg-tab active" data-os="ios">iPhone / iPad</button>
                 <button class="seg-tab" data-os="android">Android</button>
+                <button class="seg-tab" data-os="tv">Smart TV</button>
               </div>
             </div>
 
@@ -333,6 +387,17 @@
               </ol>
               <div class="note-callout">
                 <strong>Lưu ý cho Android:</strong> Hãy vào <em>Cài đặt → Mạng &amp; Internet → DNS riêng tư (Private DNS)</em> và chọn <strong>Tắt (Off)</strong> để điện thoại ưu tiên bộ lọc Wi-Fi.
+              </div>
+            </div>
+
+            <div id="osGuideTv" class="os-guide hidden">
+              <ol class="step-list">
+                <li><strong>Samsung TV:</strong> Cài đặt → Tổng quát → Mạng → Trạng thái mạng → Cài đặt IP → Cài đặt DNS: <strong>Nhập thủ công</strong> → nhập <code class="inline-ip">192.168.x.x</code>.</li>
+                <li><strong>LG WebOS TV:</strong> Cài đặt → Mạng → Kết nối Wi-Fi → Chỉnh sửa → bỏ chọn <em>Tự động</em> → nhập Máy chủ DNS: <code class="inline-ip">192.168.x.x</code>.</li>
+                <li><strong>Android TV / Google TV:</strong> Cài đặt → Mạng &amp; Internet → chọn mạng Wi-Fi → Cài đặt IP → <strong>Tĩnh (Static)</strong> → nhập DNS 1: <code class="inline-ip">192.168.x.x</code>.</li>
+              </ol>
+              <div class="note-callout">
+                <strong>Mẹo:</strong> Bật thêm công tắc <em>Chặn quảng cáo Smart TV</em> trong mục <strong>Dịch vụ &amp; Gia đình</strong> để lọc quảng cáo màn hình chính của Samsung, LG và Android TV.
               </div>
             </div>
           </div>
@@ -417,31 +482,16 @@
         </div>
       </section>
 
-      <!-- VIEW 4: FILTERS & RULES -->
+      <!-- VIEW 4: AD FILTERS (GROUPED SUB-TABS) -->
       <section class="view" id="view-filters">
         <div class="view-header">
           <div>
-            <h1>Bộ lọc quảng cáo &amp; Luật tùy chỉnh</h1>
-            <p class="subtitle">Quản lý các nguồn danh sách chặn tự động và thêm tên miền vào Blacklist / Whitelist riêng.</p>
+            <h1>Bộ lọc quảng cáo</h1>
+            <p class="subtitle">Quản lý nguồn danh sách chặn tự động, danh sách chặn riêng / ngoại lệ và kiểm tra tên miền.</p>
           </div>
           <div class="header-actions">
             <button class="btn btn-primary btn-sm" id="btnUpdateAllLists">Cập nhật tất cả bộ lọc</button>
           </div>
-        </div>
-
-        <!-- Domain Tester -->
-        <div class="card tester-card">
-          <div class="tester-row">
-            <div class="tester-label">
-              <strong>Kiểm tra tên miền</strong>
-              <span class="muted small">Kiểm tra xem một tên miền có đang bị chặn hay được cho phép</span>
-            </div>
-            <div class="tester-input-group">
-              <input type="text" id="testerDomainInput" class="input" placeholder="Nhập tên miền, ví dụ: ads.tiktok.com hoặc vnexpress.net">
-              <button class="btn btn-secondary" id="btnTestDomain">Kiểm tra</button>
-            </div>
-          </div>
-          <div id="testerResult" class="tester-result hidden"></div>
         </div>
 
         <!-- Update progress bar -->
@@ -451,194 +501,440 @@
           </div>
         </div>
 
-        <!-- Subscribed Blocklist Sources -->
-        <div class="card">
-          <div class="card-header">
-            <div>
-              <h3>Nguồn danh sách chặn tự động (Blocklists)</h3>
-              <span class="muted small">Kèm bộ lọc tích hợp sẵn hoạt động ngay cả khi ngoại tuyến • Tổng: <strong class="tabular" id="filterTotalCount">0</strong> tên miền</span>
-            </div>
-            <button class="btn btn-secondary btn-sm" id="btnToggleAddSource">+ Thêm nguồn URL</button>
-          </div>
-
-          <div id="addSourceForm" class="inline-form hidden">
-            <input type="text" id="newSourceName" class="input" placeholder="Tên nguồn bộ lọc (vd: Bộ lọc tùy chỉnh)">
-            <input type="url" id="newSourceUrl" class="input" placeholder="URL file hosts hoặc AdGuard filter (https://...)">
-            <button class="btn btn-primary btn-sm" id="btnSaveNewSource">Thêm &amp; Tải</button>
-          </div>
-
-          <div id="blocklistSourcesList" class="source-list"></div>
+        <div class="subnav" id="filtersSubnav">
+          <button class="subnav-tab active" data-subtab="sources">Nguồn bộ lọc</button>
+          <button class="subnav-tab" data-subtab="lists">Chặn &amp; Ngoại lệ</button>
+          <button class="subnav-tab" data-subtab="tester">Kiểm tra tên miền</button>
         </div>
 
-        <!-- Custom Blacklist & Whitelist -->
-        <div class="rules-grid">
+        <!-- FILTERS TAB 1: BLOCKLIST SOURCES -->
+        <div class="subnav-panel active" data-subpanel="sources">
           <div class="card">
             <div class="card-header">
               <div>
-                <h3>Danh sách chặn riêng (Blacklist)</h3>
-                <span class="muted small">Chặn tên miền và toàn bộ tên miền phụ (subdomain)</span>
+                <h3>Nguồn danh sách chặn tự động (Blocklists)</h3>
+                <span class="muted small">Kèm bộ lọc tích hợp sẵn hoạt động ngay cả khi ngoại tuyến • Tổng: <strong class="tabular" id="filterTotalCount">0</strong> tên miền</span>
               </div>
-              <span class="pill pill-danger tabular" id="blacklistCount">0</span>
+              <button class="btn btn-secondary btn-sm" id="btnToggleAddSource">+ Thêm nguồn URL</button>
             </div>
-            <div class="rule-add-row">
-              <input type="text" id="inputAddBlacklist" class="input" placeholder="vd: ads.example.com">
-              <button class="btn btn-danger btn-sm" id="btnAddBlacklist">Thêm chặn</button>
-            </div>
-            <div id="blacklistItems" class="rule-chips"></div>
-          </div>
 
-          <div class="card">
+            <div id="addSourceForm" class="inline-form hidden">
+              <input type="text" id="newSourceName" class="input" placeholder="Tên nguồn bộ lọc (vd: Bộ lọc tùy chỉnh)">
+              <input type="url" id="newSourceUrl" class="input" placeholder="URL file hosts hoặc AdGuard filter (https://...)">
+              <button class="btn btn-primary btn-sm" id="btnSaveNewSource">Thêm &amp; Tải</button>
+            </div>
+
+            <div id="blocklistSourcesList" class="source-list"></div>
+          </div>
+        </div>
+
+        <!-- FILTERS TAB 2: BLACKLIST & WHITELIST -->
+        <div class="subnav-panel" data-subpanel="lists">
+          <div class="rules-grid">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3>Danh sách chặn riêng (Blacklist)</h3>
+                  <span class="muted small">Chặn tên miền và toàn bộ tên miền phụ (subdomain)</span>
+                </div>
+                <span class="pill pill-danger tabular" id="blacklistCount">0</span>
+              </div>
+              <div class="rule-add-row">
+                <input type="text" id="inputAddBlacklist" class="input" placeholder="vd: ads.example.com">
+                <button class="btn btn-danger btn-sm" id="btnAddBlacklist">Thêm chặn</button>
+              </div>
+              <div id="blacklistItems" class="rule-chips"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3>Danh sách ngoại lệ (Whitelist)</h3>
+                  <span class="muted small">Luôn ưu tiên cho phép truy cập (ghi đè mọi danh sách chặn)</span>
+                </div>
+                <span class="pill pill-ok tabular" id="whitelistCount">0</span>
+              </div>
+              <div class="rule-add-row">
+                <input type="text" id="inputAddWhitelist" class="input" placeholder="vd: safe.example.com">
+                <button class="btn btn-primary btn-sm" id="btnAddWhitelist">Cho phép</button>
+              </div>
+              <div id="whitelistItems" class="rule-chips"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- FILTERS TAB 3: DOMAIN TESTER -->
+        <div class="subnav-panel" data-subpanel="tester">
+          <div class="card tester-card">
             <div class="card-header">
               <div>
-                <h3>Danh sách ngoại lệ (Whitelist)</h3>
-                <span class="muted small">Luôn ưu tiên cho phép truy cập (ghi đè mọi danh sách chặn)</span>
+                <h3>Kiểm tra trạng thái tên miền</h3>
+                <span class="muted small">Nhập tên miền bất kỳ để xem NetShield sẽ chặn hay cho phép và khớp với bộ lọc nào</span>
               </div>
-              <span class="pill pill-ok tabular" id="whitelistCount">0</span>
             </div>
-            <div class="rule-add-row">
-              <input type="text" id="inputAddWhitelist" class="input" placeholder="vd: safe.example.com">
-              <button class="btn btn-primary btn-sm" id="btnAddWhitelist">Cho phép</button>
+            <div class="tester-input-group" style="max-width: 100%;">
+              <input type="text" id="testerDomainInput" class="input" placeholder="Nhập tên miền, ví dụ: ads.tiktok.com, doubleclick.net hoặc vnexpress.net">
+              <button class="btn btn-primary" id="btnTestDomain">Kiểm tra ngay</button>
             </div>
-            <div id="whitelistItems" class="rule-chips"></div>
+            <div id="testerResult" class="tester-result hidden"></div>
           </div>
         </div>
       </section>
 
-      <!-- VIEW 5: SETTINGS -->
+      <!-- VIEW 4.5: SERVICES & FAMILY CONTROLS (GROUPED SUB-TABS) -->
+      <section class="view" id="view-services">
+        <div class="view-header">
+          <div>
+            <h1>Chặn dịch vụ &amp; Kiểm soát gia đình</h1>
+            <p class="subtitle">Bật tắt chặn nhanh theo ứng dụng, Smart TV, chống lừa đảo Việt Nam, SafeSearch và lập lịch theo khung giờ.</p>
+          </div>
+          <div class="header-actions">
+            <span class="pill pill-ok tabular" id="globalServiceCountPill">1 dịch vụ đang bật</span>
+          </div>
+        </div>
+
+        <div class="subnav" id="servicesSubnav">
+          <button class="subnav-tab active" data-subtab="quick">Chặn dịch vụ</button>
+          <button class="subnav-tab" data-subtab="safety">An toàn &amp; Cảnh báo</button>
+          <button class="subnav-tab" data-subtab="devices">Theo thiết bị &amp; Lịch</button>
+        </div>
+
+        <!-- SERVICES TAB 1: 1-CLICK SERVICES -->
+        <div class="subnav-panel active" data-subpanel="quick">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>Chặn nhanh 1 chạm (Áp dụng toàn mạng)</h3>
+                <span class="muted small">Bật công tắc để chặn ngay trên máy tính và mọi thiết bị đang dùng chung Wi-Fi</span>
+              </div>
+            </div>
+            <div id="serviceCardsGrid" class="service-grid"></div>
+          </div>
+        </div>
+
+        <!-- SERVICES TAB 2: SAFETY & ALERTS -->
+        <div class="subnav-panel" data-subpanel="safety">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>An toàn tìm kiếm &amp; Cảnh báo bảo mật</h3>
+                <span class="muted small">Áp dụng cho toàn mạng (có thể bật SafeSearch riêng cho từng thiết bị ở tab Theo thiết bị &amp; Lịch)</span>
+              </div>
+            </div>
+
+            <div class="setting-toggle-row">
+              <div>
+                <div class="setting-title">Tìm kiếm an toàn (SafeSearch — Google / Bing / YouTube)</div>
+                <div class="muted small">Ép chế độ lọc nội dung nhạy cảm &amp; chế độ hạn chế YouTube ở tầng DNS cho toàn bộ mạng.</div>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="chkGlobalSafeSearch">
+                <span class="slider"></span>
+              </label>
+            </div>
+
+            <div class="setting-toggle-row">
+              <div>
+                <div class="setting-title">Cảnh báo nổi Windows khi chặn trang web lừa đảo</div>
+                <div class="muted small">Hiện thông báo cảnh báo tức thì nếu máy tính hoặc điện thoại trong mạng bấm vào link lừa đảo/giả mạo.</div>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="chkPhishingAlerts">
+                <span class="slider"></span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <!-- SERVICES TAB 3: PER-DEVICE RULES & SCHEDULES -->
+        <div class="subnav-panel" data-subpanel="devices">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>Quy tắc &amp; Lịch chặn riêng cho từng thiết bị</h3>
+                <span class="muted small">Ví dụ: chỉ chặn TikTok, 18+, Game hoặc khóa mạng giờ đi ngủ (22:00 – 06:00) trên iPad/điện thoại của trẻ nhỏ.</span>
+              </div>
+              <button class="btn btn-secondary btn-sm" id="btnGoWifiDevices">Xem tất cả thiết bị →</button>
+            </div>
+            <div id="deviceRulesList" class="source-list">
+              <div class="empty-state">Chưa có thiết bị nào được thiết lập quy tắc riêng. Nhấn <strong>Cấu hình quy tắc</strong> để cài đặt.</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 4.8: TELEGRAM REMOTE CONTROL (GROUPED SUB-TABS) -->
+      <section class="view" id="view-telegram">
+        <div class="view-header">
+          <div>
+            <h1>Điều khiển từ xa qua Telegram Bot</h1>
+            <p class="subtitle">Bật/tắt DNS, chặn dịch vụ, quản lý thiết bị, xem thống kê và nhận cảnh báo an toàn ngay trên Telegram từ bất kỳ đâu.</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-secondary btn-sm" id="btnTgSendTest">Gửi tin nhắn thử</button>
+          </div>
+        </div>
+
+        <!-- Compact Telegram Hero Status Card -->
+        <div class="card hero-card" id="tgHeroCard" style="margin-bottom: 16px;">
+          <div class="hero-top">
+            <div class="hero-icon wifi-icon off" id="tgHeroIcon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/></svg>
+            </div>
+            <div class="hero-meta">
+              <h2 id="tgHeroTitle">Bot Telegram đang tắt</h2>
+              <p id="tgHeroDesc">Nhập Bot Token bên dưới và bật công tắc để bắt đầu điều khiển từ xa qua Telegram (không cần mở cổng Router).</p>
+            </div>
+            <label class="switch switch-lg switch-cyan">
+              <input type="checkbox" id="toggleTelegramBot">
+              <span class="slider"></span>
+            </label>
+          </div>
+          <div class="hero-footer">
+            <div class="status-pills">
+              <span class="pill pill-muted" id="tgConnPill">Chưa kết nối</span>
+              <span class="pill pill-muted tabular" id="tgUsersCountPill">0 tài khoản được phép</span>
+            </div>
+            <div class="hero-quick-actions">
+              <button class="btn btn-secondary btn-xs" id="btnTgTestConn">Kiểm tra kết nối</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="subnav" id="telegramSubnav">
+          <button class="subnav-tab active" data-subtab="connect">Kết nối &amp; Tài khoản</button>
+          <button class="subnav-tab" data-subtab="notify-cmd">Thông báo &amp; Lệnh</button>
+          <button class="subnav-tab" data-subtab="activity">Nhật ký hoạt động</button>
+        </div>
+
+        <!-- TELEGRAM TAB 1: BOT TOKEN & SAFE PAIRING -->
+        <div class="subnav-panel active" data-subpanel="connect">
+          <div class="settings-grid">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3>1. Kết nối Bot Telegram</h3>
+                  <span class="muted small">Tạo bot miễn phí trong 30 giây bằng @BotFather</span>
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label class="form-label">Telegram Bot Token</label>
+                <div class="token-input-row">
+                  <input type="password" id="inpTgToken" class="input full mono" placeholder="1234567890:ABCdefGHIjklMNOpqrSTUvwxYZ...">
+                  <button type="button" class="btn btn-ghost btn-sm" id="btnToggleTgTokenVis">Hiện</button>
+                </div>
+              </div>
+
+              <div class="action-bar" style="margin-bottom: 14px;">
+                <button class="btn btn-primary btn-sm" id="btnSaveTgToken">Lưu Token &amp; Kết nối</button>
+              </div>
+
+              <ol class="step-list compact-steps">
+                <li>Mở Telegram, tìm <strong>@BotFather</strong> và gửi lệnh <code>/newbot</code>.</li>
+                <li>Đặt tên cho bot (ví dụ: <em>NetShield Nhà Tôi</em>) và username kết thúc bằng <code>bot</code>.</li>
+                <li>Sao chép <strong>HTTP API Token</strong> do BotFather cấp, dán vào ô trên và nhấn <strong>Lưu Token &amp; Kết nối</strong>.</li>
+              </ol>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3>2. Tài khoản được phép điều khiển</h3>
+                  <span class="muted small">Chỉ các tài khoản đã ghép nối mới có quyền gửi lệnh</span>
+                </div>
+                <button class="btn btn-primary btn-sm" id="btnTgGenPair">Tạo mã ghép nối</button>
+              </div>
+
+              <div id="tgPairCodeBox" class="pair-code-box hidden">
+                <div>
+                  <div class="muted small">GỬI LỆNH NÀY CHO BOT TRÊN TELEGRAM (HẾT HẠN SAU <span id="tgPairTimer" class="tabular">05:00</span>)</div>
+                  <div class="pair-code-val mono tabular" id="tgPairCmdText">/pair 000000</div>
+                </div>
+                <button class="btn btn-secondary btn-xs" id="btnCopyPairCmd">Sao chép</button>
+              </div>
+
+              <div class="rule-add-row" style="margin-top: 10px;">
+                <input type="text" id="inpTgManualChatId" class="input mono" placeholder="Thêm thủ công Chat ID (vd: 123456789)">
+                <input type="text" id="inpTgManualName" class="input" placeholder="Tên gợi nhớ">
+                <button class="btn btn-secondary btn-sm" id="btnTgAddManualUser">Thêm</button>
+              </div>
+
+              <div id="tgAllowedUsersList" class="source-list">
+                <div class="empty-state" style="padding: 20px 10px;">Chưa có tài khoản Telegram nào được ghép nối.</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TELEGRAM TAB 2: AUTO NOTIFICATIONS & COMMANDS -->
+        <div class="subnav-panel" data-subpanel="notify-cmd">
+          <div class="settings-grid">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3>Thông báo tự động gửi về Telegram</h3>
+                  <span class="muted small">Chủ động nhận cảnh báo ngay trên điện thoại khi bạn không ở cạnh máy tính</span>
+                </div>
+              </div>
+
+              <div class="setting-toggle-row">
+                <div>
+                  <div class="setting-title">Cảnh báo chặn trang web lừa đảo / mã độc</div>
+                  <div class="muted small">Gửi ngay tên thiết bị và tên miền lừa đảo vừa bị NetShield ngăn chặn.</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="chkTgNotifyPhish">
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="setting-toggle-row">
+                <div>
+                  <div class="setting-title">Thông báo khi IP Wi-Fi của máy tính thay đổi</div>
+                  <div class="muted small">Gửi ngay địa chỉ IP DNS mới khi router cấp lại IP LAN cho máy tính.</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="chkTgNotifyIp">
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="setting-toggle-row">
+                <div>
+                  <div class="setting-title">Thông báo thiết bị mới kết nối vào bộ lọc Wi-Fi</div>
+                  <div class="muted small">Báo kèm IP, hãng thiết bị và nút quản lý nhanh ngay khi có máy mới dùng DNS.</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="chkTgNotifyNewDev">
+                  <span class="slider"></span>
+                </label>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3>Các lệnh &amp; Bảng nút bấm hỗ trợ</h3>
+                  <span class="muted small">Gõ <code>/menu</code> để điều khiển 100% bằng nút bấm trực quan không cần nhớ lệnh</span>
+                </div>
+              </div>
+              <div class="cmd-grid">
+                <div class="cmd-item"><code class="mono">/menu</code><span>Bảng điều khiển nút bấm tổng hợp</span></div>
+                <div class="cmd-item"><code class="mono">/on · /off</code><span>Bật hoặc tắt chặn quảng cáo DNS</span></div>
+                <div class="cmd-item"><code class="mono">/pause 15</code><span>Tạm dừng lọc 5 / 15 / 30 phút</span></div>
+                <div class="cmd-item"><code class="mono">/wifi on|off</code><span>Bật/tắt chia sẻ bộ lọc qua Wi-Fi</span></div>
+                <div class="cmd-item"><code class="mono">/services</code><span>Bật/tắt TikTok, 18+, Smart TV, SafeSearch...</span></div>
+                <div class="cmd-item"><code class="mono">/devices</code><span>Quản lý từng thiết bị (bỏ qua / khóa mạng)</span></div>
+                <div class="cmd-item"><code class="mono">/block · /allow</code><span>Thêm nhanh Blacklist hoặc Whitelist</span></div>
+                <div class="cmd-item"><code class="mono">/stats · /logs</code><span>Xem thống kê, Top quảng cáo &amp; Nhật ký</span></div>
+                <div class="cmd-item"><code class="mono">/update · /flush</code><span>Cập nhật bộ lọc &amp; xóa cache DNS từ xa</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TELEGRAM TAB 3: ACTIVITY LOG -->
+        <div class="subnav-panel" data-subpanel="activity">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>Nhật ký hoạt động Telegram</h3>
+                <span class="muted small">Ghi nhận các lệnh điều khiển từ xa và các nỗ lực truy cập trái phép</span>
+              </div>
+            </div>
+            <div class="table-wrap" style="max-height: calc(100vh - 410px); overflow-y: auto;">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th style="width: 90px">Thời gian</th>
+                    <th style="width: 170px">Người gửi</th>
+                    <th>Lệnh / Thao tác</th>
+                    <th>Kết quả</th>
+                  </tr>
+                </thead>
+                <tbody id="tgActivityLogBody">
+                  <tr><td colspan="4" class="empty-cell">Chưa có hoạt động Telegram nào.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 5: SETTINGS (GROUPED SUB-TABS) -->
       <section class="view" id="view-settings">
         <div class="view-header">
           <div>
             <h1>Cài đặt hệ thống &amp; DNS</h1>
-            <p class="subtitle">Tùy chỉnh giao diện Tối/Sáng, máy chủ DNS thượng nguồn, mã hóa DoH và tích hợp Windows.</p>
+            <p class="subtitle">Các tùy chọn được gom nhóm gọn gàng theo từng danh mục.</p>
           </div>
         </div>
 
-        <!-- Appearance Card -->
-        <div class="card appearance-card">
-          <div class="card-header" style="margin-bottom: 12px;">
-            <div>
-              <h3>Giao diện hiển thị</h3>
-              <span class="muted small">Chọn nền đen tối giản hoặc nền trắng sáng sắc nét (phông chữ Google Sans)</span>
-            </div>
-          </div>
-          <div class="theme-cards-grid">
-            <button class="theme-option-card active" id="optThemeDark" data-theme-choice="dark">
-              <div class="theme-preview theme-preview-dark">
-                <div class="tp-side"></div>
-                <div class="tp-body">
-                  <div class="tp-bar"></div>
-                  <div class="tp-row"><span></span><span></span></div>
-                </div>
-              </div>
-              <div class="theme-option-meta">
-                <strong>Giao diện Tối (Nền đen)</strong>
-                <span class="muted small">Nền đen sâu tối giản, dịu mắt ban đêm</span>
-              </div>
-            </button>
-            <button class="theme-option-card" id="optThemeLight" data-theme-choice="light">
-              <div class="theme-preview theme-preview-light">
-                <div class="tp-side"></div>
-                <div class="tp-body">
-                  <div class="tp-bar"></div>
-                  <div class="tp-row"><span></span><span></span></div>
-                </div>
-              </div>
-              <div class="theme-option-meta">
-                <strong>Giao diện Sáng (Nền trắng)</strong>
-                <span class="muted small">Nền trắng tinh khiết, độ tương phản cao</span>
-              </div>
-            </button>
-          </div>
+        <div class="settings-subnav" id="settingsSubnav">
+          <button class="settings-tab active" data-stab="general">Chung &amp; Giao diện</button>
+          <button class="settings-tab" data-stab="network">Mạng &amp; DNS</button>
+          <button class="settings-tab" data-stab="maintenance">Bảo trì &amp; Sao lưu</button>
+          <button class="settings-tab" data-stab="updates">
+            <span>Cập nhật phần mềm</span>
+            <span class="subtab-dot hidden" id="settingsUpdateDot"></span>
+          </button>
         </div>
 
-        <div class="settings-grid">
-          <!-- Upstream DNS -->
-          <div class="card">
-            <div class="card-header">
-              <h3>Máy chủ DNS thượng nguồn (Upstream)</h3>
-            </div>
-            <div class="form-group">
-              <label class="form-label">Nhà cung cấp DNS</label>
-              <select id="selUpstreamPreset" class="select full">
-                <option value="cloudflare">Cloudflare (1.1.1.1 / 1.0.0.1) — Nhanh nhất</option>
-                <option value="google">Google Public DNS (8.8.8.8 / 8.8.4.4)</option>
-                <option value="quad9">Quad9 Bảo mật (9.9.9.9 — Chặn mã độc)</option>
-                <option value="adguard">AdGuard DNS (94.140.14.14)</option>
-                <option value="custom">Tùy chỉnh thủ công</option>
-              </select>
-            </div>
-
-            <div class="form-group">
-              <label class="form-label">Giao thức truy vấn thượng nguồn</label>
-              <select id="selUpstreamMode" class="select full">
-                <option value="udp">UDP Chuẩn (Cực nhanh, độ trễ thấp nhất)</option>
-                <option value="doh">DNS-over-HTTPS / DoH (Mã hóa, chống nghe lén ISP)</option>
-              </select>
-            </div>
-
-            <div id="customUpstreamBox" class="custom-upstream hidden">
-              <div class="form-row">
-                <div class="form-group">
-                  <label class="form-label">DNS Chính (IPv4)</label>
-                  <input type="text" id="inpCustomPrimary" class="input" placeholder="1.1.1.1">
-                </div>
-                <div class="form-group">
-                  <label class="form-label">DNS Dự phòng (IPv4)</label>
-                  <input type="text" id="inpCustomSecondary" class="input" placeholder="8.8.8.8">
-                </div>
-              </div>
-              <div class="form-group">
-                <label class="form-label">Đường dẫn DoH URL</label>
-                <input type="url" id="inpCustomDoh" class="input" placeholder="https://1.1.1.1/dns-query">
+        <!-- SETTINGS GROUP 1: GENERAL & APPEARANCE -->
+        <div class="settings-panel active" id="stab-general">
+          <div class="card appearance-card">
+            <div class="card-header" style="margin-bottom: 12px;">
+              <div>
+                <h3>Giao diện hiển thị</h3>
+                <span class="muted small">Chọn nền đen tối giản hoặc nền trắng sáng sắc nét (phông chữ Google Sans)</span>
               </div>
             </div>
-
-            <div class="form-group">
-              <label class="form-label">Kiểu phản hồi khi chặn tên miền</label>
-              <select id="selBlockMode" class="select full">
-                <option value="null">Địa chỉ rỗng 0.0.0.0 / :: (Khuyên dùng — tải trang nhanh nhất)</option>
-                <option value="nxdomain">NXDOMAIN (Báo tên miền không tồn tại)</option>
-              </select>
+            <div class="theme-cards-grid">
+              <button class="theme-option-card active" id="optThemeDark" data-theme-choice="dark">
+                <div class="theme-preview theme-preview-dark">
+                  <div class="tp-side"></div>
+                  <div class="tp-body">
+                    <div class="tp-bar"></div>
+                    <div class="tp-row"><span></span><span></span></div>
+                  </div>
+                </div>
+                <div class="theme-option-meta">
+                  <strong>Giao diện Tối (Nền đen)</strong>
+                  <span class="muted small">Nền đen sâu tối giản, dịu mắt ban đêm</span>
+                </div>
+              </button>
+              <button class="theme-option-card" id="optThemeLight" data-theme-choice="light">
+                <div class="theme-preview theme-preview-light">
+                  <div class="tp-side"></div>
+                  <div class="tp-body">
+                    <div class="tp-bar"></div>
+                    <div class="tp-row"><span></span><span></span></div>
+                  </div>
+                </div>
+                <div class="theme-option-meta">
+                  <strong>Giao diện Sáng (Nền trắng)</strong>
+                  <span class="muted small">Nền trắng tinh khiết, độ tương phản cao</span>
+                </div>
+              </button>
             </div>
-
-            <button class="btn btn-primary" id="btnSaveUpstream">Lưu cấu hình DNS</button>
           </div>
 
-          <!-- Windows & Behavior -->
           <div class="card">
             <div class="card-header">
-              <h3>Tích hợp Windows &amp; Khay hệ thống</h3>
+              <div>
+                <h3>Khởi động &amp; Hành vi ứng dụng</h3>
+                <span class="muted small">Tùy chỉnh cách NetShield hoạt động trên Windows</span>
+              </div>
             </div>
 
             <div class="setting-toggle-row">
               <div>
-                <div class="setting-title">Tự động cấu hình DNS cho Windows</div>
-                <div class="muted small">Đặt DNS máy tính về 127.0.0.1 khi bật và tự khôi phục DNS gốc khi tắt/thoát.</div>
+                <div class="setting-title">Tự khởi động cùng Windows (không hỏi UAC)</div>
+                <div class="muted small">Tự chạy ngầm dưới khay hệ thống khi mở máy tính bằng Task Scheduler quyền cao nhất.</div>
               </div>
               <label class="switch">
-                <input type="checkbox" id="chkAutoWinDns">
-                <span class="slider"></span>
-              </label>
-            </div>
-
-            <div class="setting-toggle-row">
-              <div>
-                <div class="setting-title">Chặn rò rỉ DNS qua IPv6</div>
-                <div class="muted small">Định tuyến IPv6 DNS về ::1 để nhà mạng không bỏ qua bộ lọc IPv4.</div>
-              </div>
-              <label class="switch">
-                <input type="checkbox" id="chkBlockIpv6">
-                <span class="slider"></span>
-              </label>
-            </div>
-
-            <div class="setting-toggle-row">
-              <div>
-                <div class="setting-title">Tự động quản lý Windows Firewall cho Wi-Fi</div>
-                <div class="muted small">Tự mở cổng 53 &amp; 8530 cho mạng cục bộ (LocalSubnet) khi bật Chia sẻ Wi-Fi.</div>
-              </div>
-              <label class="switch">
-                <input type="checkbox" id="chkAutoFirewall">
+                <input type="checkbox" id="chkAutoStartWin">
                 <span class="slider"></span>
               </label>
             </div>
@@ -656,8 +952,138 @@
 
             <div class="setting-toggle-row">
               <div>
-                <div class="setting-title">Tự động cập nhật bộ lọc mỗi 24 giờ</div>
-                <div class="muted small">Tải bản mới nhất từ AdGuard, StevenBlack và HostsVN ngầm.</div>
+                <div class="setting-title">Thu gọn thanh điều hướng bên trái</div>
+                <div class="muted small">Hiển thị dạng biểu tượng gọn gàng để mở rộng không gian làm việc.</div>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="chkSidebarCollapsed">
+                <span class="slider"></span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <!-- SETTINGS GROUP 2: NETWORK & DNS -->
+        <div class="settings-panel" id="stab-network">
+          <div class="settings-grid">
+            <div class="card">
+              <div class="card-header">
+                <h3>Máy chủ DNS thượng nguồn (Upstream)</h3>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Nhà cung cấp DNS</label>
+                <select id="selUpstreamPreset" class="select full">
+                  <option value="cloudflare">Cloudflare (1.1.1.1 / 1.0.0.1) — Nhanh nhất</option>
+                  <option value="google">Google Public DNS (8.8.8.8 / 8.8.4.4)</option>
+                  <option value="quad9">Quad9 Bảo mật (9.9.9.9 — Chặn mã độc)</option>
+                  <option value="adguard">AdGuard DNS (94.140.14.14)</option>
+                  <option value="custom">Tùy chỉnh thủ công</option>
+                </select>
+              </div>
+
+              <div class="form-group">
+                <label class="form-label">Giao thức truy vấn thượng nguồn</label>
+                <select id="selUpstreamMode" class="select full">
+                  <option value="udp">UDP Chuẩn (Cực nhanh, độ trễ thấp nhất)</option>
+                  <option value="doh">DNS-over-HTTPS / DoH (Mã hóa, chống nghe lén ISP)</option>
+                </select>
+              </div>
+
+              <div id="customUpstreamBox" class="custom-upstream hidden">
+                <div class="form-row">
+                  <div class="form-group">
+                    <label class="form-label">DNS Chính (IPv4)</label>
+                    <input type="text" id="inpCustomPrimary" class="input" placeholder="1.1.1.1">
+                  </div>
+                  <div class="form-group">
+                    <label class="form-label">DNS Dự phòng (IPv4)</label>
+                    <input type="text" id="inpCustomSecondary" class="input" placeholder="8.8.8.8">
+                  </div>
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Đường dẫn DoH URL</label>
+                  <input type="url" id="inpCustomDoh" class="input" placeholder="https://1.1.1.1/dns-query">
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label class="form-label">Kiểu phản hồi khi chặn tên miền</label>
+                <select id="selBlockMode" class="select full">
+                  <option value="null">Địa chỉ rỗng 0.0.0.0 / :: (Khuyên dùng — tải trang nhanh nhất)</option>
+                  <option value="nxdomain">NXDOMAIN (Báo tên miền không tồn tại)</option>
+                </select>
+              </div>
+
+              <button class="btn btn-primary" id="btnSaveUpstream">Lưu cấu hình DNS</button>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h3>Tích hợp Windows &amp; Cổng mạng</h3>
+              </div>
+
+              <div class="setting-toggle-row">
+                <div>
+                  <div class="setting-title">Tự động cấu hình DNS cho Windows</div>
+                  <div class="muted small">Đặt DNS máy tính về 127.0.0.1 khi bật và tự khôi phục DNS gốc khi tắt/thoát.</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="chkAutoWinDns">
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="setting-toggle-row">
+                <div>
+                  <div class="setting-title">Chặn rò rỉ DNS qua IPv6</div>
+                  <div class="muted small">Định tuyến IPv6 DNS về ::1 để nhà mạng không bỏ qua bộ lọc IPv4.</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="chkBlockIpv6">
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="setting-toggle-row">
+                <div>
+                  <div class="setting-title">Tự động quản lý Windows Firewall cho Wi-Fi</div>
+                  <div class="muted small">Tự mở cổng 53 &amp; 8530 cho mạng cục bộ (LocalSubnet) khi bật Chia sẻ Wi-Fi.</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="chkAutoFirewall">
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="form-row" style="margin-top: 14px;">
+                <div class="form-group">
+                  <label class="form-label">Cổng máy chủ DNS</label>
+                  <input type="number" id="inpDnsPort" class="input tabular" min="1" max="65535" value="53">
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Cổng trang QR điện thoại</label>
+                  <input type="number" id="inpSetupPort" class="input tabular" min="1024" max="65535" value="8530">
+                </div>
+              </div>
+              <button class="btn btn-secondary btn-sm" id="btnSavePorts">Áp dụng cổng mạng</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- SETTINGS GROUP 3: MAINTENANCE & BACKUP -->
+        <div class="settings-panel" id="stab-maintenance">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>Bộ nhớ đệm DNS &amp; Cập nhật bộ lọc</h3>
+                <span class="muted small tabular" id="cacheStatsText">Cache hiện tại: 0 mục</span>
+              </div>
+            </div>
+
+            <div class="setting-toggle-row" style="padding-top: 0;">
+              <div>
+                <div class="setting-title">Tự động cập nhật danh sách chặn mỗi 24 giờ</div>
+                <div class="muted small">Tải ngầm bản mới nhất từ AdGuard, StevenBlack, HostsVN và Phishing Army.</div>
               </div>
               <label class="switch">
                 <input type="checkbox" id="chkAutoUpdate">
@@ -665,96 +1091,90 @@
               </label>
             </div>
 
-            <div class="form-row" style="margin-top: 14px;">
-              <div class="form-group">
-                <label class="form-label">Cổng máy chủ DNS</label>
-                <input type="number" id="inpDnsPort" class="input tabular" min="1" max="65535" value="53">
-              </div>
-              <div class="form-group">
-                <label class="form-label">Cổng trang QR điện thoại</label>
-                <input type="number" id="inpSetupPort" class="input tabular" min="1024" max="65535" value="8530">
+            <div class="action-bar" style="margin-top: 14px;">
+              <button class="btn btn-secondary" id="btnFlushCache">Xóa bộ nhớ đệm DNS (App + Windows)</button>
+              <button class="btn btn-secondary" id="btnApplyWinDnsManual">Áp dụng DNS 127.0.0.1 cho Windows</button>
+              <button class="btn btn-danger" id="btnRestoreWinDnsManual">Khôi phục DNS gốc Windows (Khẩn cấp)</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>Sao lưu &amp; Khôi phục cấu hình</h3>
+                <span class="muted small">Lưu toàn bộ Blacklist, Whitelist, nguồn bộ lọc, tên thiết bị, lịch chặn và tùy chọn ra tệp JSON (không bao gồm Token bảo mật).</span>
               </div>
             </div>
-            <button class="btn btn-secondary btn-sm" id="btnSavePorts">Áp dụng cổng mạng</button>
+            <div class="action-bar">
+              <button class="btn btn-primary btn-sm" id="btnExportConfig">Xuất sao lưu cấu hình (.json)</button>
+              <button class="btn btn-secondary btn-sm" id="btnImportConfig">Nhập sao lưu cấu hình (.json)</button>
+            </div>
           </div>
         </div>
 
-        <!-- Maintenance & Recovery -->
-        <div class="card">
-          <div class="card-header">
-            <div>
-              <h3>Bộ nhớ đệm DNS &amp; Công cụ khôi phục Windows</h3>
-              <span class="muted small tabular" id="cacheStatsText">Cache hiện tại: 0 mục</span>
-            </div>
-          </div>
-          <div class="action-bar">
-            <button class="btn btn-secondary" id="btnFlushCache">Xóa bộ nhớ đệm DNS (App + Windows)</button>
-            <button class="btn btn-secondary" id="btnApplyWinDnsManual">Áp dụng DNS 127.0.0.1 cho Windows</button>
-            <button class="btn btn-danger" id="btnRestoreWinDnsManual">Khôi phục DNS gốc Windows (Khẩn cấp)</button>
-          </div>
-        </div>
-
-        <!-- App Updates (GitHub Releases) -->
-        <div class="card update-card" id="updateCard">
-          <div class="card-header">
-            <div>
-              <h3>Cập nhật phần mềm</h3>
-              <span class="muted small" id="updateSubtitle">Tự động kiểm tra và tải bản cài đặt mới nhất từ GitHub Releases</span>
-            </div>
-            <span class="pill tabular" id="updateStatusPill">v1.0.0</span>
-          </div>
-
-          <div class="update-main-row">
-            <div class="update-info">
-              <div class="update-ver-line">
-                <strong id="updateHeadline">Phiên bản hiện tại: v1.0.0</strong>
-                <span class="pill pill-muted tabular" id="updateArchPill">win64</span>
+        <!-- SETTINGS GROUP 4: APP UPDATES -->
+        <div class="settings-panel" id="stab-updates">
+          <div class="card update-card" id="updateCard">
+            <div class="card-header">
+              <div>
+                <h3>Cập nhật phần mềm</h3>
+                <span class="muted small" id="updateSubtitle">Tự động kiểm tra và tải bản cài đặt mới nhất từ GitHub Releases</span>
               </div>
-              <div class="muted small" id="updateDetailText">Chưa kiểm tra bản cập nhật trong phiên này.</div>
+              <span class="pill tabular" id="updateStatusPill">v2.0.0</span>
             </div>
 
-            <div class="update-actions">
-              <button class="btn btn-secondary btn-sm" id="btnCheckUpdate">Kiểm tra cập nhật</button>
-              <button class="btn btn-primary btn-sm hidden" id="btnDownloadUpdate">Tải về bản mới</button>
-              <button class="btn btn-ghost btn-sm hidden" id="btnCancelDownload">Hủy tải</button>
-              <button class="btn btn-accent btn-sm hidden" id="btnInstallUpdate">Cài đặt &amp; Khởi động lại</button>
-            </div>
-          </div>
+            <div class="update-main-row">
+              <div class="update-info">
+                <div class="update-ver-line">
+                  <strong id="updateHeadline">Phiên bản hiện tại: v2.0.0</strong>
+                  <span class="pill pill-muted tabular" id="updateArchPill">win64</span>
+                </div>
+                <div class="muted small" id="updateDetailText">Chưa kiểm tra bản cập nhật trong phiên này.</div>
+              </div>
 
-          <div id="updateProgressWrap" class="update-progress-wrap hidden">
-            <div class="update-progress-meta">
-              <span id="updateProgressLabel">Đang tải xuống...</span>
-              <span class="mono small tabular" id="updateProgressPct">0%</span>
+              <div class="update-actions">
+                <button class="btn btn-secondary btn-sm" id="btnCheckUpdate">Kiểm tra cập nhật</button>
+                <button class="btn btn-primary btn-sm hidden" id="btnDownloadUpdate">Tải về bản mới</button>
+                <button class="btn btn-ghost btn-sm hidden" id="btnCancelDownload">Hủy tải</button>
+                <button class="btn btn-accent btn-sm hidden" id="btnInstallUpdate">Cài đặt &amp; Khởi động lại</button>
+              </div>
             </div>
-            <div class="update-progress-track">
-              <div class="update-progress-fill" id="updateProgressFill" style="width: 0%"></div>
-            </div>
-          </div>
 
-          <div id="updateNotesBox" class="update-notes hidden">
-            <div class="update-notes-header">
-              <strong id="updateNotesTitle">Ghi chú phát hành</strong>
-              <button class="btn btn-link btn-xs" id="btnOpenReleasePage">Xem trên GitHub →</button>
+            <div id="updateProgressWrap" class="update-progress-wrap hidden">
+              <div class="update-progress-meta">
+                <span id="updateProgressLabel">Đang tải xuống...</span>
+                <span class="mono small tabular" id="updateProgressPct">0%</span>
+              </div>
+              <div class="update-progress-track">
+                <div class="update-progress-fill" id="updateProgressFill" style="width: 0%"></div>
+              </div>
             </div>
-            <pre id="updateNotesBody" class="update-notes-body"></pre>
-          </div>
 
-          <div class="setting-toggle-row" style="margin-top: 10px; border-top: 1px solid var(--border-soft); padding-top: 12px;">
-            <div>
-              <div class="setting-title">Tự động kiểm tra bản cập nhật khi mở ứng dụng</div>
-              <div class="muted small">Kiểm tra ngầm bản phát hành mới nhất trên GitHub và thông báo ngay khi có bản mới.</div>
+            <div id="updateNotesBox" class="update-notes hidden">
+              <div class="update-notes-header">
+                <strong id="updateNotesTitle">Ghi chú phát hành</strong>
+                <button class="btn btn-link btn-xs" id="btnOpenReleasePage">Xem trên GitHub →</button>
+              </div>
+              <pre id="updateNotesBody" class="update-notes-body"></pre>
             </div>
-            <label class="switch">
-              <input type="checkbox" id="chkAutoAppUpdate">
-              <span class="slider"></span>
-            </label>
-          </div>
 
-          <div class="update-token-section">
-            <button class="btn btn-link btn-xs" id="btnToggleGhToken" type="button">Cấu hình GitHub Token (dành cho Repo Private)</button>
-            <div id="ghTokenForm" class="inline-form hidden" style="margin-top: 8px; margin-bottom: 0;">
-              <input type="password" id="inpGithubToken" class="input" placeholder="Dán GitHub Personal Access Token có quyền đọc Releases (tùy chọn)">
-              <button class="btn btn-secondary btn-sm" id="btnSaveGhToken">Lưu Token</button>
+            <div class="setting-toggle-row" style="margin-top: 10px; border-top: 1px solid var(--border-soft); padding-top: 12px;">
+              <div>
+                <div class="setting-title">Tự động kiểm tra bản cập nhật khi mở ứng dụng</div>
+                <div class="muted small">Kiểm tra ngầm bản phát hành mới nhất trên GitHub và thông báo ngay khi có bản mới.</div>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="chkAutoAppUpdate">
+                <span class="slider"></span>
+              </label>
+            </div>
+
+            <div class="update-token-section">
+              <button class="btn btn-link btn-xs" id="btnToggleGhToken" type="button">Cấu hình GitHub Token (dành cho Repo Private)</button>
+              <div id="ghTokenForm" class="inline-form hidden" style="margin-top: 8px; margin-bottom: 0;">
+                <input type="password" id="inpGithubToken" class="input" placeholder="Dán GitHub Personal Access Token có quyền đọc Releases (tùy chọn)">
+                <button class="btn btn-secondary btn-sm" id="btnSaveGhToken">Lưu Token</button>
+              </div>
             </div>
           </div>
         </div>
@@ -771,6 +1191,89 @@
       <div class="modal-actions">
         <button class="btn btn-ghost" id="btnRenameCancel">Hủy</button>
         <button class="btn btn-primary" id="btnRenameSave">Lưu tên</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Device Rules & Schedule Modal -->
+  <div id="deviceRuleModal" class="modal-backdrop hidden">
+    <div class="modal-box modal-lg">
+      <div class="modal-head">
+        <div>
+          <h3 id="devRuleModalTitle">Quy tắc &amp; Lịch chặn cho thiết bị</h3>
+          <p class="muted small mono" id="devRuleModalSub"></p>
+        </div>
+      </div>
+
+      <div class="modal-section">
+        <div class="form-label">Chặn riêng các dịch vụ cho thiết bị này</div>
+        <div id="devRuleServiceChips" class="service-pick-grid"></div>
+      </div>
+
+      <div class="setting-toggle-row" style="padding: 8px 0;">
+        <div>
+          <div class="setting-title">Bật SafeSearch riêng cho thiết bị này</div>
+          <div class="muted small">Lọc kết quả tìm kiếm nhạy cảm Google, Bing và chế độ hạn chế YouTube.</div>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="chkDevSafeSearch">
+          <span class="slider"></span>
+        </label>
+      </div>
+
+      <div class="modal-section schedule-box">
+        <div class="setting-toggle-row" style="padding: 0 0 10px; border-bottom: 1px solid var(--border-soft);">
+          <div>
+            <div class="setting-title">Lập lịch chặn theo khung giờ</div>
+            <div class="muted small">Tự động kích hoạt trong khung giờ học tập hoặc giờ đi ngủ.</div>
+          </div>
+          <label class="switch switch-cyan">
+            <input type="checkbox" id="chkDevScheduleEnabled">
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div id="devScheduleFields" class="schedule-fields">
+          <div class="form-row" style="margin-top: 10px;">
+            <div class="form-group" style="margin-bottom: 8px;">
+              <label class="form-label">Từ giờ</label>
+              <input type="time" id="inpDevSchedStart" class="input full tabular" value="22:00">
+            </div>
+            <div class="form-group" style="margin-bottom: 8px;">
+              <label class="form-label">Đến giờ</label>
+              <input type="time" id="inpDevSchedEnd" class="input full tabular" value="06:00">
+            </div>
+          </div>
+
+          <div class="form-group" style="margin-bottom: 8px;">
+            <label class="form-label">Chế độ áp dụng trong khung giờ</label>
+            <select id="selDevSchedMode" class="select full">
+              <option value="services">Chỉ chặn các dịch vụ đã chọn ở trên trong khung giờ này</option>
+              <option value="block_all">Khóa toàn bộ truy cập mạng (Giờ đi ngủ)</option>
+            </select>
+          </div>
+
+          <div class="form-group" style="margin-bottom: 0;">
+            <label class="form-label">Ngày áp dụng trong tuần</label>
+            <div class="day-pills" id="devSchedDays">
+              <button type="button" class="day-pill active" data-day="1">T2</button>
+              <button type="button" class="day-pill active" data-day="2">T3</button>
+              <button type="button" class="day-pill active" data-day="3">T4</button>
+              <button type="button" class="day-pill active" data-day="4">T5</button>
+              <button type="button" class="day-pill active" data-day="5">T6</button>
+              <button type="button" class="day-pill active" data-day="6">T7</button>
+              <button type="button" class="day-pill active" data-day="0">CN</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-actions modal-actions-split">
+        <button class="btn btn-danger-ghost btn-sm" id="btnDevRuleClear">Xóa quy tắc riêng</button>
+        <div style="display:flex;gap:8px;">
+          <button class="btn btn-ghost" id="btnDevRuleCancel">Hủy</button>
+          <button class="btn btn-primary" id="btnDevRuleSave">Lưu quy tắc</button>
+        </div>
       </div>
     </div>
   </div>

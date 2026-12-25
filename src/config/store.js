@@ -6,6 +6,7 @@ const { DEFAULT_BLOCKLIST_SOURCES } = require('../dns/blocklistSources');
 
 const DEFAULT_CONFIG = {
   theme: 'dark', // 'dark' (true black) | 'light' (pure white)
+  sidebarCollapsed: false,
   protectionEnabled: true,
   wifiShareEnabled: false,
   autoSetWindowsDns: true,
@@ -14,6 +15,7 @@ const DEFAULT_CONFIG = {
   autoUpdateLists: true,
   autoUpdateIntervalHours: 24,
   autoCheckAppUpdates: true,
+  autoStartWithWindows: false,
   githubToken: '',
   dnsPort: 53,
   setupServerPort: 8530,
@@ -24,11 +26,24 @@ const DEFAULT_CONFIG = {
   customDohUrl: 'https://1.1.1.1/dns-query',
   blockResponseMode: 'null', // 'null' (0.0.0.0 / ::) | 'nxdomain'
   blockIpv6Leak: true,
+  globalBlockedServices: ['phishing'],
+  safeSearchEnabled: false,
+  phishingAlertsEnabled: true,
+  lastKnownLanIp: null,
   customBlacklist: [],
   customWhitelist: [],
   blocklistSources: DEFAULT_BLOCKLIST_SOURCES.map((s) => ({ ...s })),
   deviceAliases: {}, // { '192.168.1.42': 'iPhone của tôi' }
+  deviceRules: {}, // { '192.168.1.42': { blockedServices: [], safeSearch: false, schedule: {...} } }
   bypassedDevices: [], // ['192.168.1.50']
+  telegram: {
+    enabled: false,
+    botToken: '',
+    allowedUsers: [],
+    notifyPhishing: true,
+    notifyIpChange: true,
+    notifyNewDevice: false,
+  },
   lifetimeStats: {
     totalQueries: 0,
     blockedQueries: 0,
@@ -70,6 +85,19 @@ class ConfigStore {
       deviceAliases: {
         ...(loaded.deviceAliases || {}),
       },
+      deviceRules: {
+        ...(loaded.deviceRules || {}),
+      },
+      telegram: {
+        ...DEFAULT_CONFIG.telegram,
+        ...(loaded.telegram || {}),
+        allowedUsers: Array.isArray(loaded.telegram && loaded.telegram.allowedUsers)
+          ? loaded.telegram.allowedUsers
+          : [],
+      },
+      globalBlockedServices: Array.isArray(loaded.globalBlockedServices)
+        ? loaded.globalBlockedServices
+        : [...DEFAULT_CONFIG.globalBlockedServices],
       customBlacklist: Array.isArray(loaded.customBlacklist) ? loaded.customBlacklist : [],
       customWhitelist: Array.isArray(loaded.customWhitelist) ? loaded.customWhitelist : [],
       bypassedDevices: Array.isArray(loaded.bypassedDevices) ? loaded.bypassedDevices : [],
@@ -81,7 +109,16 @@ class ConfigStore {
       const mergedSources = [];
       for (const def of DEFAULT_BLOCKLIST_SOURCES) {
         if (existingMap.has(def.id)) {
-          mergedSources.push({ ...def, ...existingMap.get(def.id) });
+          const saved = existingMap.get(def.id);
+          const urlChanged = saved.url && saved.url !== def.url;
+          mergedSources.push({
+            ...def,
+            ...saved,
+            // Always keep built-in URL & category up to date on app upgrades
+            url: def.url,
+            category: def.category || saved.category || 'ads',
+            lastError: urlChanged ? null : saved.lastError,
+          });
           existingMap.delete(def.id);
         } else {
           mergedSources.push({ ...def });
@@ -166,6 +203,126 @@ class ConfigStore {
     } catch {
       // ignore
     }
+  }
+
+  exportBackup() {
+    const s = this.state;
+    return {
+      app: 'NetShield DNS',
+      schemaVersion: 1,
+      exportedAt: new Date().toISOString(),
+      settings: {
+        theme: s.theme,
+        sidebarCollapsed: Boolean(s.sidebarCollapsed),
+        autoSetWindowsDns: s.autoSetWindowsDns,
+        autoManageFirewall: s.autoManageFirewall,
+        minimizeToTrayOnClose: s.minimizeToTrayOnClose,
+        autoUpdateLists: s.autoUpdateLists,
+        autoUpdateIntervalHours: s.autoUpdateIntervalHours,
+        autoCheckAppUpdates: s.autoCheckAppUpdates,
+        dnsPort: s.dnsPort,
+        setupServerPort: s.setupServerPort,
+        upstreamPreset: s.upstreamPreset,
+        upstreamMode: s.upstreamMode,
+        customUpstreamPrimary: s.customUpstreamPrimary,
+        customUpstreamSecondary: s.customUpstreamSecondary,
+        customDohUrl: s.customDohUrl,
+        blockResponseMode: s.blockResponseMode,
+        blockIpv6Leak: s.blockIpv6Leak,
+        globalBlockedServices: [...(s.globalBlockedServices || [])],
+        safeSearchEnabled: Boolean(s.safeSearchEnabled),
+        phishingAlertsEnabled: s.phishingAlertsEnabled !== false,
+        customBlacklist: [...(s.customBlacklist || [])],
+        customWhitelist: [...(s.customWhitelist || [])],
+        blocklistSources: (s.blocklistSources || []).map((src) => ({
+          id: src.id,
+          name: src.name,
+          description: src.description,
+          url: src.url,
+          category: src.category || 'ads',
+          enabled: Boolean(src.enabled),
+          builtin: Boolean(src.builtin),
+        })),
+        deviceAliases: { ...(s.deviceAliases || {}) },
+        deviceRules: JSON.parse(JSON.stringify(s.deviceRules || {})),
+        bypassedDevices: [...(s.bypassedDevices || [])],
+      },
+    };
+  }
+
+  importBackup(payload) {
+    if (!payload || typeof payload !== 'object' || !payload.settings || typeof payload.settings !== 'object') {
+      throw new Error('Tệp sao lưu không hợp lệ hoặc bị hỏng.');
+    }
+    const incoming = payload.settings;
+    const patch = {};
+
+    const boolKeys = [
+      'sidebarCollapsed',
+      'autoSetWindowsDns', 'autoManageFirewall', 'minimizeToTrayOnClose',
+      'autoUpdateLists', 'autoCheckAppUpdates', 'blockIpv6Leak',
+      'safeSearchEnabled', 'phishingAlertsEnabled',
+    ];
+    for (const k of boolKeys) {
+      if (typeof incoming[k] === 'boolean') patch[k] = incoming[k];
+    }
+
+    const strKeys = [
+      'theme', 'upstreamPreset', 'upstreamMode', 'customUpstreamPrimary',
+      'customUpstreamSecondary', 'customDohUrl', 'blockResponseMode',
+    ];
+    for (const k of strKeys) {
+      if (typeof incoming[k] === 'string' && incoming[k].trim()) patch[k] = incoming[k].trim();
+    }
+
+    if (Number.isInteger(incoming.dnsPort) && incoming.dnsPort >= 1 && incoming.dnsPort <= 65535) {
+      patch.dnsPort = incoming.dnsPort;
+    }
+    if (Number.isInteger(incoming.setupServerPort) && incoming.setupServerPort >= 1024 && incoming.setupServerPort <= 65535) {
+      patch.setupServerPort = incoming.setupServerPort;
+    }
+    if (Array.isArray(incoming.globalBlockedServices)) {
+      patch.globalBlockedServices = incoming.globalBlockedServices.filter((x) => typeof x === 'string');
+    }
+    if (Array.isArray(incoming.customBlacklist)) {
+      patch.customBlacklist = incoming.customBlacklist.filter((x) => typeof x === 'string');
+    }
+    if (Array.isArray(incoming.customWhitelist)) {
+      patch.customWhitelist = incoming.customWhitelist.filter((x) => typeof x === 'string');
+    }
+    if (Array.isArray(incoming.bypassedDevices)) {
+      patch.bypassedDevices = incoming.bypassedDevices.filter((x) => typeof x === 'string');
+    }
+    if (incoming.deviceAliases && typeof incoming.deviceAliases === 'object' && !Array.isArray(incoming.deviceAliases)) {
+      patch.deviceAliases = { ...incoming.deviceAliases };
+    }
+    if (incoming.deviceRules && typeof incoming.deviceRules === 'object' && !Array.isArray(incoming.deviceRules)) {
+      patch.deviceRules = JSON.parse(JSON.stringify(incoming.deviceRules));
+    }
+    if (Array.isArray(incoming.blocklistSources) && incoming.blocklistSources.length > 0) {
+      const existingById = new Map((this.state.blocklistSources || []).map((s) => [s.id, s]));
+      const merged = [];
+      for (const s of incoming.blocklistSources) {
+        if (!s || !s.id || !s.url) continue;
+        const prev = existingById.get(s.id) || {};
+        merged.push({
+          ...prev,
+          id: String(s.id),
+          name: String(s.name || prev.name || 'Bộ lọc'),
+          description: String(s.description || prev.description || ''),
+          url: String(s.url),
+          category: s.category || prev.category || 'ads',
+          enabled: Boolean(s.enabled),
+          builtin: Boolean(prev.builtin || s.builtin),
+          domainCount: prev.domainCount || 0,
+          lastUpdated: prev.lastUpdated || null,
+          lastError: null,
+        });
+      }
+      if (merged.length > 0) patch.blocklistSources = merged;
+    }
+
+    return this.update(patch);
   }
 }
 

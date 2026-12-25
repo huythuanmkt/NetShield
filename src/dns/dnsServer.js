@@ -5,6 +5,11 @@ const net = require('net');
 const { EventEmitter } = require('events');
 const dnsPacket = require('dns-packet');
 const { UPSTREAM_PRESETS } = require('./blocklistSources');
+const {
+  matchBlockedService,
+  getSafeSearchIp,
+  isScheduleActiveNow,
+} = require('./serviceCatalog');
 
 const RCODE_NOERROR = 0;
 const RCODE_SERVFAIL = 2;
@@ -101,11 +106,12 @@ class DnsCache {
 }
 
 class DnsServer extends EventEmitter {
-  constructor({ store, filterEngine, getLocalLanIps }) {
+  constructor({ store, filterEngine, getLocalLanIps, vendorLookup }) {
     super();
     this.store = store;
     this.filterEngine = filterEngine;
     this.getLocalLanIps = getLocalLanIps || (() => []);
+    this.vendorLookup = vendorLookup || null;
 
     this.udp4 = null;
     this.udp6 = null;
@@ -113,6 +119,7 @@ class DnsServer extends EventEmitter {
     this.running = false;
     this.bindHost = '127.0.0.1';
     this.port = 53;
+    this.pausedUntil = null;
 
     this.cache = new DnsCache(4000);
     this.queryLog = [];
@@ -445,6 +452,95 @@ class DnsServer extends EventEmitter {
     });
   }
 
+  _buildSafeSearchResponse(query, question, safeIp) {
+    const rd = (query.flags || 0) & dnsPacket.RECURSION_DESIRED;
+    const answers = [];
+    if (question.type === 'A') {
+      answers.push({
+        type: 'A',
+        class: 'IN',
+        name: question.name,
+        ttl: 60,
+        data: safeIp,
+      });
+    }
+    // For AAAA / HTTPS queries, return empty NOERROR so IPv6/HTTPS RR cannot bypass SafeSearch
+    return dnsPacket.encode({
+      id: query.id,
+      type: 'response',
+      flags: dnsPacket.RECURSION_AVAILABLE | rd | RCODE_NOERROR,
+      questions: [question],
+      answers,
+    });
+  }
+
+  setPausedUntil(timestampMs) {
+    this.pausedUntil = timestampMs && timestampMs > Date.now() ? timestampMs : null;
+  }
+
+  isTimedPaused() {
+    if (!this.pausedUntil) return false;
+    if (Date.now() >= this.pausedUntil) {
+      this.pausedUntil = null;
+      this.emit('pause-expired');
+      return false;
+    }
+    return true;
+  }
+
+  _evaluatePolicy(deviceKey, domain, cfg, nowDate = new Date()) {
+    const deviceRules = cfg.deviceRules || {};
+    const devRule = deviceRules[deviceKey] || null;
+    const schedule = devRule && devRule.schedule ? devRule.schedule : null;
+    const scheduleActive = isScheduleActiveNow(schedule, nowDate);
+
+    // 1. Per-device full bedtime/focus lockout
+    if (scheduleActive && schedule && schedule.mode === 'block_all') {
+      return {
+        action: 'block',
+        reason: 'schedule-bedtime',
+        matchedRule: `${schedule.start}–${schedule.end}`,
+      };
+    }
+
+    // 2. SafeSearch enforcement (Global or Per-device)
+    const enforceSafeSearch = Boolean(cfg.safeSearchEnabled) || Boolean(devRule && devRule.safeSearch);
+    if (enforceSafeSearch) {
+      const safeIp = getSafeSearchIp(domain);
+      if (safeIp) {
+        return { action: 'safesearch', safeIp };
+      }
+    }
+
+    // 3. Respect Custom Whitelist before service blocking
+    if (typeof this.filterEngine.isWhitelisted === 'function' && this.filterEngine.isWhitelisted(domain)) {
+      return { action: 'allow' };
+    }
+
+    // 4. Service & Category blocking (Global + Per-device)
+    const activeServices = new Set(Array.isArray(cfg.globalBlockedServices) ? cfg.globalBlockedServices : []);
+    if (devRule && Array.isArray(devRule.blockedServices) && devRule.blockedServices.length > 0) {
+      const scheduleControlsServices = Boolean(schedule && schedule.enabled && schedule.mode === 'services');
+      if (!scheduleControlsServices || scheduleActive) {
+        for (const sid of devRule.blockedServices) activeServices.add(sid);
+      }
+    }
+
+    if (activeServices.size > 0) {
+      const svcMatch = matchBlockedService(domain, Array.from(activeServices));
+      if (svcMatch) {
+        return {
+          action: 'block',
+          reason: svcMatch.serviceId === 'phishing' ? 'phishing' : `service:${svcMatch.serviceId}`,
+          matchedRule: svcMatch.matchedRule,
+          serviceName: svcMatch.serviceName,
+        };
+      }
+    }
+
+    return { action: 'continue' };
+  }
+
   async _handlePacket(rawMsg, remoteAddress, reply) {
     const startTime = Date.now();
     let query;
@@ -488,14 +584,19 @@ class DnsServer extends EventEmitter {
     }
 
     const cfg = this.store.getAll();
-    const bypassedDevices = cfg.bypassedDevices || [];
-    const isDeviceBypassed = bypassedDevices.includes(clientIp);
-    const shouldFilter = Boolean(cfg.protectionEnabled) && !isDeviceBypassed;
+    const localIps = this.getLocalLanIps();
+    const isLocalClient = isLoopbackIp(clientIp) || localIps.includes(clientIp);
+    const deviceKey = isLocalClient ? '127.0.0.1' : clientIp;
 
-    // 1. Check Ad Filter Engine
+    const bypassedDevices = cfg.bypassedDevices || [];
+    const isDeviceBypassed = bypassedDevices.includes(deviceKey);
+    const timedPaused = this.isTimedPaused();
+    const shouldFilter = Boolean(cfg.protectionEnabled) && !timedPaused && !isDeviceBypassed;
+
+    // 1. Evaluate Per-Device Schedules, SafeSearch, and Blocked Services
     if (shouldFilter) {
-      const verdict = this.filterEngine.check(domain);
-      if (verdict.blocked) {
+      const policy = this._evaluatePolicy(deviceKey, domain, cfg);
+      if (policy.action === 'block') {
         const blockedBuf = this._buildBlockedResponse(query, question);
         reply(blockedBuf);
         this._recordQuery({
@@ -503,11 +604,63 @@ class DnsServer extends EventEmitter {
           domain,
           qtype,
           status: 'blocked',
-          reason: verdict.reason,
-          matchedRule: verdict.matchedRule,
+          reason: policy.reason,
+          matchedRule: policy.matchedRule,
+          latencyMs: Date.now() - startTime,
+        });
+        if (policy.reason === 'phishing') {
+          this.emit('phishing-alert', {
+            clientIp: deviceKey,
+            isLocal: isLocalClient,
+            domain,
+            matchedRule: policy.matchedRule,
+            timestamp: Date.now(),
+          });
+        }
+        return;
+      }
+
+      if (policy.action === 'safesearch') {
+        const safeBuf = this._buildSafeSearchResponse(query, question, policy.safeIp);
+        reply(safeBuf);
+        this._recordQuery({
+          clientIp,
+          domain,
+          qtype,
+          status: 'safesearch',
+          reason: 'safesearch',
+          matchedRule: policy.safeIp,
           latencyMs: Date.now() - startTime,
         });
         return;
+      }
+
+      // 2. Check Ad & Phishing Filter Engine
+      if (policy.action !== 'allow') {
+        const verdict = this.filterEngine.check(domain);
+        if (verdict.blocked) {
+          const blockedBuf = this._buildBlockedResponse(query, question);
+          reply(blockedBuf);
+          this._recordQuery({
+            clientIp,
+            domain,
+            qtype,
+            status: 'blocked',
+            reason: verdict.reason,
+            matchedRule: verdict.matchedRule,
+            latencyMs: Date.now() - startTime,
+          });
+          if (verdict.reason === 'phishing') {
+            this.emit('phishing-alert', {
+              clientIp: deviceKey,
+              isLocal: isLocalClient,
+              domain,
+              matchedRule: verdict.matchedRule,
+              timestamp: Date.now(),
+            });
+          }
+          return;
+        }
       }
     }
 
@@ -681,6 +834,7 @@ class DnsServer extends EventEmitter {
     const isLocal = isLoopbackIp(clientIp) || localIps.includes(clientIp);
     const deviceKey = isLocal ? '127.0.0.1' : clientIp;
     let dev = this.devices.get(deviceKey);
+    let isBrandNewRemote = false;
     if (!dev) {
       dev = {
         ip: deviceKey,
@@ -691,11 +845,22 @@ class DnsServer extends EventEmitter {
         lastSeen: now,
       };
       this.devices.set(deviceKey, dev);
+      if (!isLocal) isBrandNewRemote = true;
     }
     dev.totalQueries++;
     if (isBlocked) dev.blockedQueries++;
     else dev.allowedQueries++;
     dev.lastSeen = now;
+
+    if (isBrandNewRemote) {
+      const aliases = this.store.get('deviceAliases') || {};
+      const vendorInfo = this.vendorLookup ? this.vendorLookup.getByIp(deviceKey) : null;
+      this.emit('new-device', {
+        ip: deviceKey,
+        vendor: vendorInfo ? vendorInfo.vendor : null,
+        name: aliases[deviceKey] || (vendorInfo && vendorInfo.vendor ? `${vendorInfo.vendor} (${deviceKey})` : `Thiết bị (${deviceKey})`),
+      });
+    }
 
     // Top domains
     if (isBlocked && domain !== 'adtest.netshield.local') {
@@ -746,6 +911,15 @@ class DnsServer extends EventEmitter {
     return Date.now() - dev.lastSeen <= withinMs;
   }
 
+  removeDevice(ip) {
+    const clean = normalizeIp(ip);
+    if (!clean || isLoopbackIp(clean)) {
+      throw new Error('Không thể xóa máy tính chủ hiện tại khỏi danh sách.');
+    }
+    this.devices.delete(clean);
+    return true;
+  }
+
   clearLogsAndStats() {
     this.queryLog = [];
     this.topBlocked.clear();
@@ -773,16 +947,48 @@ class DnsServer extends EventEmitter {
 
   getDashboardData() {
     const aliases = this.store.get('deviceAliases') || {};
+    const deviceRules = this.store.get('deviceRules') || {};
     const bypassed = new Set(this.store.get('bypassedDevices') || []);
     const now = Date.now();
+    const nowDate = new Date(now);
 
-    const devicesList = Array.from(this.devices.values())
-      .map((d) => ({
-        ...d,
-        name: d.isLocal ? 'Máy tính này (PC)' : (aliases[d.ip] || `Thiết bị (${d.ip})`),
-        bypassed: bypassed.has(d.ip),
-        active: now - d.lastSeen < 180000,
-      }))
+    // Include devices seen in traffic + any devices that have saved rules or aliases
+    const allIps = new Set(this.devices.keys());
+    for (const ip of Object.keys(deviceRules)) allIps.add(ip);
+    for (const ip of Object.keys(aliases)) allIps.add(ip);
+
+    const devicesList = Array.from(allIps)
+      .map((ip) => {
+        const d = this.devices.get(ip) || {
+          ip,
+          isLocal: ip === '127.0.0.1',
+          totalQueries: 0,
+          blockedQueries: 0,
+          allowedQueries: 0,
+          lastSeen: 0,
+        };
+        const vendorInfo = !d.isLocal && this.vendorLookup ? this.vendorLookup.getByIp(d.ip) : null;
+        const rule = deviceRules[d.ip] || null;
+        const scheduleActive = Boolean(rule && isScheduleActiveNow(rule.schedule, nowDate));
+        const defaultName = d.isLocal
+          ? 'Máy tính này (PC)'
+          : vendorInfo && vendorInfo.vendor
+            ? `${vendorInfo.vendor} (${d.ip})`
+            : `Thiết bị (${d.ip})`;
+
+        return {
+          ...d,
+          name: d.isLocal ? 'Máy tính này (PC)' : (aliases[d.ip] || defaultName),
+          hasCustomAlias: Boolean(aliases[d.ip]),
+          vendor: vendorInfo ? vendorInfo.vendor : null,
+          mac: vendorInfo ? vendorInfo.mac : null,
+          isRandomizedMac: Boolean(vendorInfo && vendorInfo.isRandomized),
+          bypassed: bypassed.has(d.ip),
+          active: d.lastSeen > 0 && now - d.lastSeen < 180000,
+          rule,
+          scheduleActive,
+        };
+      })
       .sort((a, b) => {
         if (a.isLocal && !b.isLocal) return -1;
         if (!a.isLocal && b.isLocal) return 1;

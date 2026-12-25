@@ -133,6 +133,7 @@ class FilterEngine {
 
     this.builtinBlocked = new Set();
     this.listBlocked = new Set();
+    this.phishingBlocked = new Set();
     this.listExceptions = new Set();
     this.customBlacklist = new Set();
     this.customWhitelist = new Set();
@@ -142,13 +143,17 @@ class FilterEngine {
       'adguardteam.github.io',
       'small.oisd.nl',
       'big.oisd.nl',
+      'nsfw.oisd.nl',
       'v.firebog.net',
+      'phishing.army',
+      'cdn.jsdelivr.net',
     ]);
   }
 
   loadAll() {
     this.builtinBlocked.clear();
     this.listBlocked.clear();
+    this.phishingBlocked.clear();
     this.listExceptions.clear();
     this.customBlacklist.clear();
     this.customWhitelist.clear();
@@ -182,7 +187,11 @@ class FilterEngine {
       try {
         const text = fs.readFileSync(cachePath, 'utf8');
         const { blocked, exceptions } = parseBlocklistContent(text);
-        for (const d of blocked) this.listBlocked.add(d);
+        if (src.category === 'phishing') {
+          for (const d of blocked) this.phishingBlocked.add(d);
+        } else {
+          for (const d of blocked) this.listBlocked.add(d);
+        }
         for (const d of exceptions) this.listExceptions.add(d);
         src.domainCount = blocked.size;
       } catch {
@@ -259,19 +268,31 @@ class FilterEngine {
       return { blocked: false, reason: 'list-exception', matchedRule: excMatch };
     }
 
-    // 4. Subscribed blocklists
+    // 4. Phishing / Threat Intelligence blocklists (triggers security alert)
+    const phishMatch = this._matchInSet(domain, this.phishingBlocked);
+    if (phishMatch) {
+      return { blocked: true, reason: 'phishing', matchedRule: phishMatch };
+    }
+
+    // 5. Subscribed blocklists
     const listMatch = this._matchInSet(domain, this.listBlocked);
     if (listMatch) {
       return { blocked: true, reason: 'blocklist', matchedRule: listMatch };
     }
 
-    // 5. Built-in starter blocklist
+    // 6. Built-in starter blocklist
     const builtinMatch = this._matchInSet(domain, this.builtinBlocked);
     if (builtinMatch) {
       return { blocked: true, reason: 'builtin', matchedRule: builtinMatch };
     }
 
     return { blocked: false, reason: 'clean', matchedRule: null };
+  }
+
+  isWhitelisted(rawDomain) {
+    const domain = normalizeDomain(rawDomain);
+    if (!domain) return false;
+    return Boolean(this._matchInSet(domain, this.customWhitelist));
   }
 
   isBlocked(domain) {
@@ -386,12 +407,18 @@ class FilterEngine {
 
   getSummary() {
     // Union count estimate (exact unique count across sets)
-    const unique = new Set([...this.builtinBlocked, ...this.listBlocked, ...this.customBlacklist]);
+    const unique = new Set([
+      ...this.builtinBlocked,
+      ...this.listBlocked,
+      ...this.phishingBlocked,
+      ...this.customBlacklist,
+    ]);
     for (const w of this.customWhitelist) unique.delete(w);
     return {
       totalBlockedRules: unique.size,
       builtinCount: this.builtinBlocked.size,
-      subscribedCount: this.listBlocked.size,
+      subscribedCount: this.listBlocked.size + this.phishingBlocked.size,
+      phishingCount: this.phishingBlocked.size,
       customBlacklistCount: this.customBlacklist.size,
       customWhitelistCount: this.customWhitelist.size,
     };

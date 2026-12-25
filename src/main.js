@@ -3,18 +3,24 @@
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
-const { app, BrowserWindow, Tray, Menu, ipcMain, clipboard, nativeImage, shell } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, clipboard, nativeImage, shell, dialog } = require('electron');
 const QRCode = require('qrcode');
 
 const { ConfigStore } = require('./config/store');
 const { FilterEngine } = require('./dns/filterEngine');
 const { DnsServer } = require('./dns/dnsServer');
 const { UPSTREAM_PRESETS } = require('./dns/blocklistSources');
+const { getPublicServiceCatalog } = require('./dns/serviceCatalog');
 const { SetupServer } = require('./web/setupServer');
 const { generateAllIcons } = require('./system/iconGenerator');
 const { AppUpdater } = require('./system/updater');
+const { VendorLookup } = require('./system/vendorLookup');
+const { TelegramController } = require('./system/telegramBot');
+const winStartup = require('./system/windowsStartup');
 const winNet = require('./system/windowsNetwork');
 const pkg = require('../package.json');
+
+const START_MINIMIZED = process.argv.includes('--minimized');
 
 let mainWindow = null;
 let tray = null;
@@ -23,6 +29,8 @@ let filterEngine = null;
 let dnsServer = null;
 let setupServer = null;
 let updater = null;
+let vendorLookup = null;
+let telegramBot = null;
 
 let isQuitting = false;
 let hasShownTrayNotice = false;
@@ -35,6 +43,12 @@ let queryFlushTimer = null;
 let statsPushTimer = null;
 let autoUpdateTimer = null;
 let appUpdateCheckTimer = null;
+let pauseResumeTimer = null;
+let ipWatchTimer = null;
+let autoStartEnabled = false;
+let ipChangeAlert = null;
+let securityAlerts = [];
+const phishingAlertCooldown = new Map();
 
 const ASSETS_DIR = path.join(__dirname, '..', 'assets');
 
@@ -60,7 +74,8 @@ function ensureIcons() {
 function getTrayIconPath() {
   const cfg = store ? store.getAll() : {};
   const running = dnsServer && dnsServer.running;
-  if (!running || !cfg.protectionEnabled) {
+  const timedPaused = dnsServer && dnsServer.isTimedPaused();
+  if (!running || !cfg.protectionEnabled || timedPaused) {
     return path.join(ASSETS_DIR, 'icon-paused.png');
   }
   if (cfg.wifiShareEnabled) {
@@ -123,7 +138,9 @@ function createWindow() {
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 
   mainWindow.once('ready-to-show', () => {
-    mainWindow.show();
+    if (!START_MINIMIZED) {
+      mainWindow.show();
+    }
   });
 
   mainWindow.on('close', (event) => {
@@ -146,10 +163,19 @@ function createWindow() {
   });
 }
 
+function formatCountdown(ms) {
+  const totalSec = Math.max(0, Math.ceil(ms / 1000));
+  const min = Math.floor(totalSec / 60);
+  const sec = totalSec % 60;
+  return `${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
+}
+
 function updateTray() {
   if (!tray || tray.isDestroyed()) return;
   const cfg = store.getAll();
   const running = Boolean(dnsServer && dnsServer.running);
+  const timedPaused = Boolean(dnsServer && dnsServer.isTimedPaused());
+  const pauseRemaining = timedPaused ? Math.max(0, dnsServer.pausedUntil - Date.now()) : 0;
   const blocked = dnsServer ? dnsServer.sessionStats.blockedQueries : 0;
   const lanIp = (networkInfo && networkInfo.primaryIp) || '127.0.0.1';
 
@@ -158,20 +184,41 @@ function updateTray() {
 
   const statusText = !running
     ? 'Máy chủ DNS chưa chạy'
-    : cfg.protectionEnabled
-      ? (cfg.wifiShareEnabled ? `Đang bảo vệ PC + Wi-Fi (${lanIp})` : 'Đang bảo vệ máy tính này')
-      : 'Đang tạm dừng bộ lọc';
+    : timedPaused
+      ? `Tạm dừng (còn ${formatCountdown(pauseRemaining)})`
+      : cfg.protectionEnabled
+        ? (cfg.wifiShareEnabled ? `Đang bảo vệ PC + Wi-Fi (${lanIp})` : 'Đang bảo vệ máy tính này')
+        : 'Đang tạm dừng bộ lọc';
 
   tray.setToolTip(`NetShield DNS • ${statusText} • Đã chặn ${blocked.toLocaleString('vi-VN')}`);
+
+  const pauseMenuItems = timedPaused
+    ? [
+        {
+          label: `▶ Tiếp tục bảo vệ ngay (còn ${formatCountdown(pauseRemaining)})`,
+          click: () => resumeFromTimedPause().catch(() => {}),
+        },
+      ]
+    : [
+        {
+          label: 'Tạm dừng nhanh',
+          submenu: [
+            { label: 'Tạm dừng 5 phút', click: () => pauseProtectionFor(5).catch(() => {}) },
+            { label: 'Tạm dừng 15 phút', click: () => pauseProtectionFor(15).catch(() => {}) },
+            { label: 'Tạm dừng 30 phút', click: () => pauseProtectionFor(30).catch(() => {}) },
+          ],
+        },
+      ];
 
   const menu = Menu.buildFromTemplate([
     { label: `🛡️ ${statusText}`, enabled: false },
     { type: 'separator' },
     { label: 'Mở giao diện NetShield DNS', click: () => showMainWindow() },
     {
-      label: cfg.protectionEnabled ? 'Tạm dừng chặn quảng cáo' : 'Bật chặn quảng cáo DNS',
-      click: () => handleToggleProtection(!cfg.protectionEnabled).catch(() => {}),
+      label: cfg.protectionEnabled && !timedPaused ? 'Tắt chặn quảng cáo DNS' : 'Bật chặn quảng cáo DNS',
+      click: () => handleToggleProtection(!(cfg.protectionEnabled && !timedPaused)).catch(() => {}),
     },
+    ...pauseMenuItems,
     {
       label: cfg.wifiShareEnabled ? 'Tắt chia sẻ bộ lọc qua Wi-Fi' : 'Bật chia sẻ bộ lọc qua Wi-Fi',
       click: () => handleToggleWifiShare(!cfg.wifiShareEnabled).catch(() => {}),
@@ -230,12 +277,18 @@ async function buildFullState() {
   const setupUrl = lanIp && lanIp !== '127.0.0.1' ? `http://${lanIp}:${setupPort}` : null;
   const qrDataUrl = await generateSetupQr(setupUrl);
 
+  const timedPaused = Boolean(dnsServer && dnsServer.isTimedPaused());
   return {
     config: cfg,
     upstreamPresets: UPSTREAM_PRESETS,
+    serviceCatalog: getPublicServiceCatalog(),
     dashboard,
     network: networkInfo || { isAdmin: winNet.isAdministrator(), primaryIp: '127.0.0.1', lanIps: [] },
     systemDnsApplied,
+    autoStartEnabled,
+    pausedUntil: timedPaused ? dnsServer.pausedUntil : null,
+    ipChangeAlert,
+    securityAlerts: securityAlerts.slice(0, 10),
     hasPendingDnsBackup: Boolean(store.readDnsBackup()),
     serverError,
     setupServer: {
@@ -245,6 +298,7 @@ async function buildFullState() {
       qrDataUrl,
     },
     updater: updater ? updater.getState() : null,
+    telegram: telegramBot ? telegramBot.getState() : null,
   };
 }
 
@@ -283,7 +337,54 @@ async function startOrRestartDnsServer() {
   }
 }
 
+async function pauseProtectionFor(minutes) {
+  const mins = Math.max(1, Math.min(180, Number(minutes) || 5));
+  if (pauseResumeTimer) {
+    clearTimeout(pauseResumeTimer);
+    pauseResumeTimer = null;
+  }
+  const until = Date.now() + mins * 60000;
+  dnsServer.setPausedUntil(until);
+  pauseResumeTimer = setTimeout(() => {
+    resumeFromTimedPause(true).catch(() => {});
+  }, mins * 60000 + 250);
+
+  await broadcastState();
+  return buildFullState();
+}
+
+async function resumeFromTimedPause(isAuto = false) {
+  if (pauseResumeTimer) {
+    clearTimeout(pauseResumeTimer);
+    pauseResumeTimer = null;
+  }
+  dnsServer.setPausedUntil(null);
+  if (!store.get('protectionEnabled')) {
+    await handleToggleProtection(true);
+    return buildFullState();
+  }
+  if (isAuto && tray && !tray.isDestroyed() && process.platform === 'win32') {
+    try {
+      tray.displayBalloon({
+        title: 'NetShield DNS đã tự động bật lại',
+        content: 'Hết thời gian tạm dừng. Hệ thống đã tiếp tục chặn quảng cáo.',
+        iconType: 'info',
+      });
+    } catch {
+      // ignore
+    }
+  }
+  await broadcastState();
+  return buildFullState();
+}
+
 async function handleToggleProtection(enabled) {
+  if (pauseResumeTimer) {
+    clearTimeout(pauseResumeTimer);
+    pauseResumeTimer = null;
+  }
+  dnsServer.setPausedUntil(null);
+
   const cfg = store.update({ protectionEnabled: Boolean(enabled) });
 
   if (cfg.protectionEnabled) {
@@ -426,7 +527,14 @@ async function quitAndCleanup() {
   if (statsPushTimer) clearInterval(statsPushTimer);
   if (autoUpdateTimer) clearInterval(autoUpdateTimer);
   if (appUpdateCheckTimer) clearInterval(appUpdateCheckTimer);
+  if (pauseResumeTimer) clearTimeout(pauseResumeTimer);
+  if (ipWatchTimer) clearInterval(ipWatchTimer);
 
+  try {
+    if (telegramBot) telegramBot.stop();
+  } catch {
+    // ignore
+  }
   try {
     if (setupServer) await setupServer.stop();
   } catch {
@@ -497,6 +605,8 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('dns:setProtection', async (_e, enabled) => handleToggleProtection(enabled));
+  ipcMain.handle('dns:pauseFor', async (_e, minutes) => pauseProtectionFor(minutes));
+  ipcMain.handle('dns:resumePause', async () => resumeFromTimedPause(false));
   ipcMain.handle('dns:setWifiShare', async (_e, enabled) => handleToggleWifiShare(enabled));
 
   ipcMain.handle('dns:restart', async () => {
@@ -553,6 +663,142 @@ function registerIpcHandlers() {
     if (bypassed) set.add(ip);
     else set.delete(ip);
     store.update({ bypassedDevices: Array.from(set) });
+    await broadcastState();
+    return { ok: true };
+  });
+
+  ipcMain.handle('device:remove', async (_e, ip) => {
+    const cleanIp = String(ip || '').trim();
+    if (!cleanIp || cleanIp === '127.0.0.1' || cleanIp === '::1') {
+      throw new Error('Không thể xóa máy tính chủ hiện tại khỏi danh sách.');
+    }
+    dnsServer.removeDevice(cleanIp);
+
+    const aliases = { ...(store.get('deviceAliases') || {}) };
+    delete aliases[cleanIp];
+    const rules = { ...(store.get('deviceRules') || {}) };
+    delete rules[cleanIp];
+    const bypassed = (store.get('bypassedDevices') || []).filter((x) => x !== cleanIp);
+
+    store.update({
+      deviceAliases: aliases,
+      deviceRules: rules,
+      bypassedDevices: bypassed,
+    });
+    dnsServer.cache.clear();
+    await broadcastState();
+    return { ok: true };
+  });
+
+  ipcMain.handle('device:updateRule', async (_e, ip, rule) => {
+    const cleanIp = String(ip || '').trim();
+    if (!cleanIp) throw new Error('Địa chỉ IP thiết bị không hợp lệ.');
+    const rules = { ...(store.get('deviceRules') || {}) };
+    if (!rule) {
+      delete rules[cleanIp];
+    } else {
+      const blockedServices = Array.isArray(rule.blockedServices)
+        ? rule.blockedServices.filter((s) => typeof s === 'string')
+        : [];
+      const safeSearch = Boolean(rule.safeSearch);
+      const schedule = rule.schedule && typeof rule.schedule === 'object'
+        ? {
+            enabled: Boolean(rule.schedule.enabled),
+            start: String(rule.schedule.start || '22:00'),
+            end: String(rule.schedule.end || '06:00'),
+            days: Array.isArray(rule.schedule.days) ? rule.schedule.days.map(Number) : [0, 1, 2, 3, 4, 5, 6],
+            mode: rule.schedule.mode === 'block_all' ? 'block_all' : 'services',
+          }
+        : { enabled: false, start: '22:00', end: '06:00', days: [0, 1, 2, 3, 4, 5, 6], mode: 'services' };
+
+      if (blockedServices.length === 0 && !safeSearch && !schedule.enabled) {
+        delete rules[cleanIp];
+      } else {
+        rules[cleanIp] = { blockedServices, safeSearch, schedule };
+      }
+    }
+    store.update({ deviceRules: rules });
+    dnsServer.cache.clear();
+    await broadcastState();
+    return { ok: true };
+  });
+
+  ipcMain.handle('services:toggle', async (_e, serviceId, enabled) => {
+    const set = new Set(store.get('globalBlockedServices') || []);
+    if (enabled) set.add(serviceId);
+    else set.delete(serviceId);
+    store.update({ globalBlockedServices: Array.from(set) });
+    dnsServer.cache.clear();
+    await broadcastState();
+    return { ok: true };
+  });
+
+  ipcMain.handle('services:setSafeSearch', async (_e, enabled) => {
+    store.update({ safeSearchEnabled: Boolean(enabled) });
+    dnsServer.cache.clear();
+    await broadcastState();
+    return { ok: true };
+  });
+
+  ipcMain.handle('security:clearAlerts', async () => {
+    securityAlerts = [];
+    await broadcastState();
+    return { ok: true };
+  });
+
+  ipcMain.handle('network:dismissIpAlert', async () => {
+    ipChangeAlert = null;
+    await broadcastState();
+    return { ok: true };
+  });
+
+  ipcMain.handle('system:setAutoStart', async (_e, enabled) => {
+    if (enabled) {
+      if (!winNet.isAdministrator()) {
+        throw new Error('Cần quyền Quản trị (Administrator) để đăng ký tác vụ tự khởi động không hỏi UAC.');
+      }
+      await winStartup.enableAutoStart({
+        exePath: process.execPath,
+        appPath: app.getAppPath(),
+        isPackaged: app.isPackaged,
+      });
+      autoStartEnabled = true;
+      store.update({ autoStartWithWindows: true });
+    } else {
+      await winStartup.disableAutoStart();
+      autoStartEnabled = false;
+      store.update({ autoStartWithWindows: false });
+    }
+    await broadcastState();
+    return { ok: true, enabled: autoStartEnabled };
+  });
+
+  ipcMain.handle('config:export', async () => {
+    const dateTag = new Date().toISOString().slice(0, 10);
+    const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
+      title: 'Xuất sao lưu cấu hình NetShield DNS',
+      defaultPath: `netshield-backup-${dateTag}.json`,
+      filters: [{ name: 'JSON Backup', extensions: ['json'] }],
+    });
+    if (canceled || !filePath) return { ok: false, canceled: true };
+    const payload = store.exportBackup();
+    fs.writeFileSync(filePath, JSON.stringify(payload, null, 2), 'utf8');
+    return { ok: true, filePath };
+  });
+
+  ipcMain.handle('config:import', async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+      title: 'Nhập sao lưu cấu hình NetShield DNS',
+      properties: ['openFile'],
+      filters: [{ name: 'JSON Backup', extensions: ['json'] }],
+    });
+    if (canceled || !filePaths || !filePaths[0]) return { ok: false, canceled: true };
+    const raw = fs.readFileSync(filePaths[0], 'utf8');
+    const parsed = JSON.parse(raw);
+    const updatedCfg = store.importBackup(parsed);
+    filterEngine.loadAll();
+    dnsServer.cache.clear();
+    applyWindowTheme(updatedCfg.theme);
     await broadcastState();
     return { ok: true };
   });
@@ -740,6 +986,51 @@ function registerIpcHandlers() {
     }
     return false;
   });
+
+  // Telegram Remote Control IPC
+  ipcMain.handle('telegram:saveConfig', async (_e, patch) => {
+    const cur = store.get('telegram') || {};
+    const next = {
+      ...cur,
+      ...(patch || {}),
+    };
+    if (typeof next.botToken === 'string') next.botToken = next.botToken.trim();
+    store.update({ telegram: next });
+
+    if (next.enabled && next.botToken) {
+      await telegramBot.start();
+    } else {
+      telegramBot.stop();
+    }
+    await broadcastState();
+    return telegramBot.getState();
+  });
+
+  ipcMain.handle('telegram:testToken', async (_e, token) => {
+    const clean = String(token || '').trim() || (store.get('telegram') && store.get('telegram').botToken) || '';
+    const info = await telegramBot.testConnection(clean);
+    return { ok: true, botInfo: info };
+  });
+
+  ipcMain.handle('telegram:generatePairCode', async () => {
+    const code = telegramBot.generatePairingCode();
+    await broadcastState();
+    return code;
+  });
+
+  ipcMain.handle('telegram:addUser', async (_e, chatId, name) => {
+    const st = telegramBot.addAllowedUser({ chatId, name });
+    await broadcastState();
+    return st;
+  });
+
+  ipcMain.handle('telegram:removeUser', async (_e, chatId) => {
+    const st = telegramBot.removeAllowedUser(chatId);
+    await broadcastState();
+    return st;
+  });
+
+  ipcMain.handle('telegram:sendTest', async () => telegramBot.sendTestNotification());
 }
 
 async function bootstrap() {
@@ -761,10 +1052,142 @@ async function bootstrap() {
     firewallEnabled: false,
   };
 
+  vendorLookup = new VendorLookup();
+  vendorLookup.refresh().catch(() => {});
+
   dnsServer = new DnsServer({
     store,
     filterEngine,
     getLocalLanIps: () => (networkInfo && networkInfo.lanIps) || winNet.getFastLocalLanIps(),
+    vendorLookup,
+  });
+
+  dnsServer.on('pause-expired', () => {
+    resumeFromTimedPause(true).catch(() => {});
+  });
+
+  dnsServer.on('phishing-alert', (alert) => {
+    const key = `${alert.clientIp}:${alert.domain}`;
+    const now = Date.now();
+    const last = phishingAlertCooldown.get(key) || 0;
+    if (now - last < 60000) return;
+    phishingAlertCooldown.set(key, now);
+
+    const aliases = store.get('deviceAliases') || {};
+    const vendorInfo = !alert.isLocal && vendorLookup ? vendorLookup.getByIp(alert.clientIp) : null;
+    const deviceName = alert.isLocal
+      ? 'Máy tính này (PC)'
+      : aliases[alert.clientIp] || (vendorInfo && vendorInfo.vendor ? `${vendorInfo.vendor} (${alert.clientIp})` : alert.clientIp);
+
+    const enriched = { ...alert, deviceName };
+    securityAlerts.unshift(enriched);
+    if (securityAlerts.length > 20) securityAlerts.length = 20;
+
+    if (store.get('phishingAlertsEnabled') !== false) {
+      if (tray && !tray.isDestroyed() && process.platform === 'win32') {
+        try {
+          tray.displayBalloon({
+            title: '⚠️ NetShield đã chặn trang web lừa đảo!',
+            content: `${deviceName} vừa cố truy cập "${alert.domain}". Đã tự động chặn an toàn.`,
+            iconType: 'warning',
+          });
+        } catch {
+          // ignore
+        }
+      }
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('security:alert', enriched);
+      }
+    }
+    if (telegramBot) {
+      telegramBot.notifyPhishingAlert(enriched).catch(() => {});
+    }
+  });
+
+  dnsServer.on('new-device', (device) => {
+    if (telegramBot) {
+      telegramBot.notifyNewDevice(device).catch(() => {});
+    }
+  });
+
+  telegramBot = new TelegramController({
+    store,
+    actions: {
+      getSnapshot: () => buildFullState(),
+      setProtection: (enabled) => handleToggleProtection(enabled),
+      pauseFor: (mins) => pauseProtectionFor(mins),
+      resumePause: () => resumeFromTimedPause(false),
+      setWifiShare: (enabled) => handleToggleWifiShare(enabled),
+      toggleService: async (serviceId, enabled) => {
+        const set = new Set(store.get('globalBlockedServices') || []);
+        if (enabled) set.add(serviceId);
+        else set.delete(serviceId);
+        store.update({ globalBlockedServices: Array.from(set) });
+        dnsServer.cache.clear();
+        await broadcastState();
+      },
+      setSafeSearch: async (enabled) => {
+        store.update({ safeSearchEnabled: Boolean(enabled) });
+        dnsServer.cache.clear();
+        await broadcastState();
+      },
+      setDeviceBypass: async (ip, bypassed) => {
+        const set = new Set(store.get('bypassedDevices') || []);
+        if (bypassed) set.add(ip);
+        else set.delete(ip);
+        store.update({ bypassedDevices: Array.from(set) });
+        await broadcastState();
+      },
+      updateDeviceRule: async (ip, rule) => {
+        const rules = { ...(store.get('deviceRules') || {}) };
+        if (!rule) delete rules[ip];
+        else rules[ip] = rule;
+        store.update({ deviceRules: rules });
+        dnsServer.cache.clear();
+        await broadcastState();
+      },
+      addBlacklist: async (domain) => {
+        const d = filterEngine.addBlacklist(domain);
+        dnsServer.cache.clear();
+        await broadcastState();
+        return d;
+      },
+      removeBlacklist: async (domain) => {
+        filterEngine.removeBlacklist(domain);
+        dnsServer.cache.clear();
+        await broadcastState();
+      },
+      addWhitelist: async (domain) => {
+        const d = filterEngine.addWhitelist(domain);
+        dnsServer.cache.clear();
+        await broadcastState();
+        return d;
+      },
+      removeWhitelist: async (domain) => {
+        filterEngine.removeWhitelist(domain);
+        dnsServer.cache.clear();
+        await broadcastState();
+      },
+      testDomain: (domain) => filterEngine.check(domain),
+      getLogs: (statusMode) => dnsServer.getQueryLog({ status: statusMode || 'all', limit: 15 }),
+      updateBlocklists: async () => {
+        const res = await filterEngine.updateAllEnabledSources();
+        dnsServer.cache.clear();
+        await broadcastState();
+        return res;
+      },
+      flushCache: async () => {
+        await winNet.flushWindowsDns();
+        dnsServer.cache.clear();
+        await broadcastState();
+      },
+    },
+  });
+
+  telegramBot.on('state', (tgState) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('telegram:state', tgState);
+    }
   });
 
   setupServer = new SetupServer({
@@ -799,12 +1222,30 @@ async function bootstrap() {
   createTray();
 
   // Start DNS service immediately without blocking window display
-  const [startRes, fullNetInfo] = await Promise.all([
+  const [startRes, fullNetInfo, detectedAutoStart] = await Promise.all([
     startOrRestartDnsServer(),
     winNet.getNetworkInfo(),
+    winStartup.isAutoStartEnabled(),
   ]);
   networkInfo = fullNetInfo;
+  autoStartEnabled = Boolean(detectedAutoStart);
   const cfg = store.getAll();
+
+  // Check if PC LAN IP changed since last session when Wi-Fi sharing is active
+  const currentPrimaryIp = networkInfo && networkInfo.primaryIp;
+  const savedIp = cfg.lastKnownLanIp;
+  if (currentPrimaryIp && currentPrimaryIp !== '127.0.0.1') {
+    if (cfg.wifiShareEnabled && savedIp && savedIp !== '127.0.0.1' && savedIp !== currentPrimaryIp) {
+      ipChangeAlert = { oldIp: savedIp, newIp: currentPrimaryIp, detectedAt: Date.now() };
+      if (telegramBot) telegramBot.notifyIpChanged({ oldIp: savedIp, newIp: currentPrimaryIp }).catch(() => {});
+    }
+    store.update({ lastKnownLanIp: currentPrimaryIp });
+  }
+
+  // Start Telegram Bot automatically if configured & enabled
+  if (cfg.telegram && cfg.telegram.enabled && cfg.telegram.botToken) {
+    telegramBot.start().catch(() => {});
+  }
 
   if (startRes.ok && cfg.protectionEnabled && cfg.autoSetWindowsDns && winNet.isAdministrator()) {
     try {
@@ -845,6 +1286,34 @@ async function bootstrap() {
       broadcastState().catch(() => {});
     }
   }, 2000);
+
+  // Watch for LAN IP changes & refresh ARP vendor table periodically
+  ipWatchTimer = setInterval(async () => {
+    vendorLookup.refresh().catch(() => {});
+    const latestIps = winNet.getFastLocalLanIps();
+    const newIp = latestIps[0];
+    const prevIp = store.get('lastKnownLanIp');
+    if (newIp && newIp !== '127.0.0.1' && prevIp && prevIp !== '127.0.0.1' && newIp !== prevIp) {
+      store.update({ lastKnownLanIp: newIp });
+      networkInfo = await winNet.getNetworkInfo();
+      if (store.get('wifiShareEnabled')) {
+        ipChangeAlert = { oldIp: prevIp, newIp, detectedAt: Date.now() };
+        if (telegramBot) telegramBot.notifyIpChanged({ oldIp: prevIp, newIp }).catch(() => {});
+        if (tray && !tray.isDestroyed() && process.platform === 'win32') {
+          try {
+            tray.displayBalloon({
+              title: 'Địa chỉ IP Wi-Fi của máy tính đã thay đổi',
+              content: `IP đổi từ ${prevIp} sang ${newIp}. Hãy cập nhật DNS trên điện thoại hoặc cố định IP trên router.`,
+              iconType: 'info',
+            });
+          } catch {
+            // ignore
+          }
+        }
+      }
+      await broadcastState();
+    }
+  }, 30000);
 
   scheduleBackgroundListUpdates();
 
